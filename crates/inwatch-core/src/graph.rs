@@ -200,6 +200,8 @@ impl Graph {
             400..500 if is(&["syncStateNotFound", "syncStateInvalid", "resyncRequired", "ErrorInvalidSyncStateData"]) => {
                 Error::PositionRejected
             }
+            // It comes with status 500, and asking again never helps.
+            _ if is(&["ErrorExceededFindCountLimit"]) => Error::TooMany,
             _ if is(&["MailboxNotEnabledForRESTAPI", "MailboxNotHostedInExchangeOnline", "ErrorNonExistentMailbox"]) => {
                 Error::Denied("this account has no mailbox at Microsoft".into())
             }

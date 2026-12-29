@@ -64,6 +64,10 @@ pub struct Faults {
     pub garbage_ids: HashSet<String>,
     /// Entries per page. 0 means the service's own number.
     pub page: usize,
+    /// Microsoft refuses a window with more entries than this. 0 means that there is no limit.
+    pub most: usize,
+    /// Every link from an earlier answer fails with this status.
+    pub broken_links: Option<u16>,
     /// Out of 100 saves, how many go wrong in some way.
     pub chaos: u64,
     /// Microsoft lists changed times without the series they belong to.

@@ -13,7 +13,12 @@ use crate::{
     store::{Store, StoreError, now_ms},
     sync::StopOnDrop,
 };
-use std::{collections::HashSet, future::Future, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    future::Future,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio::{sync::Notify as Bell, task::JoinSet, time::Instant};
 
 #[derive(Clone, Debug)]
@@ -29,6 +34,8 @@ pub struct Config {
     /// First wait after a save that did not go through. It doubles each time.
     pub retry: Duration,
     pub retry_most: Duration,
+    /// A saved position that makes the service fail this many times in a row is given up, and everything is listed again.
+    pub stuck: u32,
     /// Calendars checked at once.
     pub parallel: usize,
     /// Days before and after today to keep here, for services that list only a window of dates.
@@ -43,6 +50,7 @@ impl Default for Config {
             watchdog: Duration::from_secs(60),
             retry: Duration::from_secs(2),
             retry_most: Duration::from_secs(60),
+            stuck: 15,
             parallel: 3,
             window: (400, 800),
         }
@@ -82,11 +90,20 @@ struct Shared<P> {
     provider: P,
     cfg: Config,
     now: Bell,
+    /// How often the service failed on the saved position of a calendar, one time after the other.
+    failed: Mutex<HashMap<i64, u32>>,
 }
 impl<P> Shared<P> {
     /// Every request passes through here, so that none can hang for good.
     async fn ask<T>(&self, f: impl Future<Output = Result<T>>) -> Result<T> {
         tokio::time::timeout(self.cfg.watchdog, f).await.unwrap_or(Err(Error::NoAnswer))
+    }
+    /// Counts one more failure. Without an end to them, the calendar would stand still for good.
+    fn is_stuck(&self, id: i64) -> bool {
+        let mut l = self.failed.lock().unwrap();
+        let n = l.entry(id).or_default();
+        *n += 1;
+        *n >= self.cfg.stuck
     }
 }
 
@@ -97,7 +114,7 @@ pub struct CalendarEngine<P> {
 }
 impl<P: CalendarProvider> CalendarEngine<P> {
     pub fn start(store: Arc<Store>, account: i64, provider: P, cfg: Config) -> Self {
-        let shared = Arc::new(Shared { store, account, provider, cfg, now: Bell::new() });
+        let shared = Arc::new(Shared { store, account, provider, cfg, now: Bell::new(), failed: Mutex::default() });
         let _jobs = [forever(&shared, watch), forever(&shared, deliver)];
         CalendarEngine { shared, _jobs }
     }
@@ -197,10 +214,18 @@ async fn check<P: CalendarProvider>(s: &Shared<P>, id: i64) -> std::result::Resu
     loop {
         let asked = std::time::Instant::now();
         let mut c = match s.ask(s.provider.changes(&target, at.position.as_ref(), at.window)).await {
-            Ok(c) => c,
+            Ok(c) => {
+                s.failed.lock().unwrap().remove(&id);
+                c
+            }
             // List everything again, just once (SYNC-2). What is here stays until then.
-            Err(Error::PositionRejected) if again && at.position.is_some() => {
+            Err(e)
+                if again
+                    && at.position.is_some()
+                    && (e == Error::PositionRejected || (matches!(e, Error::Server(500..)) && s.is_stuck(id))) =>
+            {
                 again = false;
+                s.failed.lock().unwrap().remove(&id);
                 s.store.relist(id)?;
                 match s.store.begin_round(id, i64::MAX, window)? {
                     Some(p) => at = p,

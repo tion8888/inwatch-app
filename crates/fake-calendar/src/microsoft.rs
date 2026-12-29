@@ -291,6 +291,11 @@ impl Microsoft {
     }
     fn delta(&mut self, c: &str, a: &Ask) -> Answer {
         let e = |c: u16, r: &str| (c, Self::error(c, r));
+        if let Some(s) = self.common.faults.broken_links
+            && (a.q("$skiptoken").is_some() || a.q("$deltatoken").is_some())
+        {
+            return e(s, "internalServerError");
+        }
         let (list, from) = if let Some(t) = a.q("$skiptoken") {
             let (l, n) = t.split_once('-').unwrap();
             (l.parse().unwrap(), n.parse().unwrap())
@@ -307,6 +312,9 @@ impl Microsoft {
                 ((x, y), None)
             };
             let all = self.view(c, w);
+            if self.common.faults.most > 0 && all.len() > self.common.faults.most {
+                return e(500, "ErrorExceededFindCountLimit");
+            }
             let now: BTreeMap<String, String> = all.iter().map(|v| (v["id"].as_str().unwrap().into(), v.to_string())).collect();
             let first = seen.is_none();
             let seen = seen.unwrap_or_default();

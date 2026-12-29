@@ -36,6 +36,8 @@ pub enum Error {
     NotFound,
     /// The saved position is no longer usable.
     PositionRejected,
+    /// The service does not list this much at once.
+    TooMany,
     /// The service will never accept this message as it is.
     Refused(String),
     /// The service failed on this request.
@@ -65,6 +67,7 @@ impl std::fmt::Display for Error {
             Error::Refused(e) => write!(f, "The mail service refused this message: {e}"),
             Error::NotFound => write!(f, "The item is no longer on the server"),
             Error::PositionRejected => write!(f, "The saved sync position expired"),
+            Error::TooMany => write!(f, "The mail service cannot list this much at once"),
             Error::Server(c @ 400..500) => write!(f, "The mail service turned down a request ({c})"),
             Error::Server(c) => write!(f, "The mail service had an internal error ({c})"),
             Error::BadAnswer(e) => write!(f, "The mail service sent an unreadable answer: {e}"),

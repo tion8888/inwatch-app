@@ -280,6 +280,77 @@ async fn trouble_with_one_thing_does_not_stop_the_rest() {
     until("the repaired event", SOON, || near(&st).len() == 5 && st.calendar_status(a).unwrap().set_aside == 0).await;
 }
 
+/// Microsoft refuses to list more than about 1000 entries at once, and a daily meeting alone gives most of them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_calendar_too_full_for_one_list_is_read_in_parts() {
+    let m = start(Microsoft::new()).await;
+    let day = today();
+    let daily = |s: &str| {
+        let r =
+            json!({"pattern": {"type": "daily", "interval": 1}, "range": {"type": "noEnd", "startDate": (day - 30.days()).to_string()}});
+        json!({"subject": s, "recurrence": r, "start": m_time(day - 30.days(), 9), "end": m_time(day - 30.days(), 10)})
+    };
+    m.elsewhere("POST", M, &[], daily("Daily"));
+    let far = day + 500.days();
+    for (s, on) in [("Goes far", day), ("Comes near", far), ("Goes away", day), ("Goes away later", far)] {
+        m.elsewhere("POST", M, &[], json!({"subject": s, "start": m_time(on, 12), "end": m_time(on, 13)}));
+    }
+    let d = Dir::new("full");
+    let st = d.store();
+    // All of it fits at first, so there is one saved link when it becomes too much.
+    m.faults(|f| f.most = 1000);
+    let (a, _e) = sync_microsoft(&m, &st);
+    ready(&st, a).await;
+    let titles = |on: Date| {
+        let mut l: Vec<_> = agenda(&st, on, 1).into_iter().map(|i| i.fields.title).collect();
+        l.sort();
+        l
+    };
+    assert_eq!(titles(day), ["Daily", "Goes away", "Goes far"]);
+    m.elsewhere("POST", M, &[], daily("Second"));
+    until("the second series, near and far", SOON, || {
+        assert!(titles(day).len() >= 3, "nothing may disappear meanwhile");
+        titles(day).contains(&"Second".into()) && titles(far).contains(&"Second".into())
+    })
+    .await;
+    until("no problem", SOON, || st.calendar_status(a).unwrap().problem.is_none()).await;
+    let id = |t: &str| m.lock().live("cal=main").iter().find(|v| v["subject"] == t).unwrap()["id"].as_str().unwrap().to_string();
+    m.change(&id("Goes far"), json!({"start": m_time(far, 14), "end": m_time(far, 15)}));
+    m.change(&id("Comes near"), json!({"start": m_time(day, 14), "end": m_time(day, 15)}));
+    m.remove(&id("Goes away"));
+    m.remove(&id("Goes away later"));
+    until("changes from one part to another", SOON, || {
+        titles(day) == ["Comes near", "Daily", "Second"] && titles(far) == ["Daily", "Goes far", "Second"]
+    })
+    .await;
+    // It stays so after more checks.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(titles(day), ["Comes near", "Daily", "Second"]);
+    assert_eq!(titles(far), ["Daily", "Goes far", "Second"]);
+    m.faults(|f| f.most = 0);
+    same_as_fresh("full", &only(&st, a), "microsoft", || microsoft(&m.url)).await;
+}
+
+/// SYNC-2: a saved link that makes the server fail each time does not stop a calendar for good.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_position_that_always_fails_is_given_up() {
+    let m = start(Microsoft::new()).await;
+    let day = today();
+    let one = |s: &str| json!({"subject": s, "start": m_time(day, 9), "end": m_time(day, 10)});
+    m.elsewhere("POST", M, &[], one("Before"));
+    let d = Dir::new("broken-link");
+    let st = d.store();
+    let (a, _e) = sync_microsoft(&m, &st);
+    ready(&st, a).await;
+    m.faults(|f| f.broken_links = Some(500));
+    m.elsewhere("POST", M, &[], one("After"));
+    until("the new event", SOON, || {
+        assert!(!near(&st).is_empty());
+        near(&st).len() == 2
+    })
+    .await;
+}
+
 /// SYNC-9: throwing away the local copy never loses what the person did.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rebuild_and_a_restart_keep_unsaved_changes() {

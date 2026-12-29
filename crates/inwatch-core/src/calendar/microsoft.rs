@@ -16,6 +16,7 @@ use jiff::{
     civil::{Date, DateTime},
     tz::TimeZone,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::HashMap, fmt::Write};
 
@@ -66,6 +67,49 @@ impl MicrosoftCalendar {
             }
         }
         Ok(())
+    }
+}
+
+/// Where a list of changes goes on. Microsoft refuses a window with more than about 1000 entries, counting every time of
+/// each series, so a full calendar is listed in parts. Each has a link of its own.
+#[derive(Serialize, Deserialize)]
+struct Reading {
+    /// A complete listing is under way. Only then can a part be split: a new part does not tell what is gone.
+    listing: bool,
+    at: usize,
+    parts: Vec<Part>,
+}
+#[derive(Serialize, Deserialize)]
+struct Part {
+    from: i64,
+    to: i64,
+    link: Option<String>,
+}
+impl Reading {
+    fn start((from, to): (i64, i64)) -> Self {
+        Reading { listing: true, at: 0, parts: vec![Part { from, to, link: None }] }
+    }
+    fn read(p: &Position, (from, to): (i64, i64)) -> Result<Self> {
+        // Before there were parts, only the link was kept.
+        if p.as_str().starts_with("http") {
+            return Ok(Reading { listing: false, at: 0, parts: vec![Part { from, to, link: Some(p.as_str().into()) }] });
+        }
+        serde_json::from_str(p.as_str()).ok().filter(|r: &Reading| r.at < r.parts.len()).ok_or(Error::PositionRejected)
+    }
+    /// Halves the part that is being read. A single day cannot be split.
+    fn split(&mut self) -> bool {
+        let Part { from, to, .. } = self.parts[self.at];
+        let middle = (from + (to - from) / 2) / DAY * DAY;
+        if middle <= from || middle >= to {
+            return false;
+        }
+        let halves = [(from, middle), (middle, to)].map(|(from, to)| Part { from, to, link: None });
+        self.parts.splice(self.at..=self.at, halves);
+        true
+    }
+    fn position(&self) -> Result<Position> {
+        let s = serde_json::to_string(self).map_err(|e| Error::BadAnswer(e.to_string()))?;
+        Position::new(&s).ok_or(Error::BadAnswer("an empty link".into()))
     }
 }
 
@@ -470,36 +514,63 @@ impl CalendarProvider for MicrosoftCalendar {
     }
 
     async fn changes(&self, c: &Target, since: Option<&Position>, window: (i64, i64)) -> Result<Changes> {
-        let call = match since {
-            Some(p) => self.get(p.as_str(), Priority::Recent),
+        let mut now = since.map_or_else(|| Ok(Reading::start(window)), |p| Reading::read(p, window))?;
+        let part = &now.parts[now.at];
+        let old = part.link.is_some();
+        let call = match &part.link {
+            Some(l) => self.get(l, Priority::Recent),
             None => self
                 .get(&format!("me/calendars/{}/calendarView/delta", safe(&c.remote_id)), Priority::Recent)
-                .query("startDateTime", &stamp(window.0))
-                .query("endDateTime", &stamp(window.1)),
+                .query("startDateTime", &stamp(part.from))
+                .query("endDateTime", &stamp(part.to)),
         };
-        let mut v = match call.prefer("odata.maxpagesize=100").json().await {
+        // With several parts, each removal is one more request, and all of a page has to fit into one minute.
+        let size = if now.parts.len() == 1 { "odata.maxpagesize=100" } else { "odata.maxpagesize=40" };
+        let mut v = match call.prefer(size).json().await {
             // A link that Microsoft gave earlier and no longer understands.
-            Err(Error::Server(400) | Error::NotFound) if since.is_some() => return Err(Error::PositionRejected),
+            Err(Error::Server(400) | Error::NotFound) if old => return Err(Error::PositionRejected),
+            Err(Error::TooMany) if !now.listing => return Err(Error::PositionRejected),
+            Err(Error::TooMany) if now.split() => return Ok(Changes { items: vec![], next: now.position()?, more: true }),
             r => r?,
         };
         self.add_first_starts(v["value"].as_array_mut().ok_or(Error::BadAnswer("no events".into()))?).await?;
-        let items = v["value"].as_array().into_iter().flatten().map(|e| {
+        let mut items = vec![];
+        for e in v["value"].as_array().into_iter().flatten() {
             let id = text(&e["id"]);
-            if e["@removed"].is_object() {
-                return Change::Gone(id);
-            }
-            match event(e) {
+            let read = |e: &Value| match event(e) {
                 Ok(e) => Change::Changed(Box::new(e)),
-                Err(why) => Change::Unreadable(id, why),
-            }
-        });
-        let items = items.collect();
-        let (next, more) = match (v["@odata.nextLink"].as_str(), v["@odata.deltaLink"].as_str()) {
-            (Some(n), _) => (n, true),
-            (None, Some(d)) => (d, false),
+                Err(why) => Change::Unreadable(id.clone(), why),
+            };
+            items.push(if !e["@removed"].is_object() {
+                read(e)
+            } else if now.parts.len() == 1 {
+                Change::Gone(id)
+            } else {
+                // It may only have moved to another part.
+                let c = self.get(&format!("me/events/{}", safe(&id)), Priority::Recent).query("$select", PARTS);
+                match c.json().await {
+                    Ok(e) => read(&e),
+                    Err(Error::NotFound) => Change::Gone(id),
+                    Err(e) => return Err(e),
+                }
+            });
+        }
+        let (link, done) = match (v["@odata.nextLink"].as_str(), v["@odata.deltaLink"].as_str()) {
+            (Some(n), _) => (n, false),
+            (None, Some(d)) => (d, true),
             _ => return Err(Error::BadAnswer("no link to continue from".into())),
         };
-        Ok(Changes { items, next: Position::new(next).ok_or(Error::BadAnswer("an empty link".into()))?, more })
+        if link.is_empty() {
+            return Err(Error::BadAnswer("an empty link".into()));
+        }
+        let at = now.at;
+        now.parts[at].link = Some(link.into());
+        now.at += usize::from(done);
+        let more = now.at < now.parts.len();
+        if !more {
+            (now.at, now.listing) = (0, false);
+        }
+        Ok(Changes { items, next: now.position()?, more })
     }
 
     async fn event(&self, _: &Target, id: &str) -> Result<Event> {
@@ -676,6 +747,24 @@ mod tests {
         ] {
             assert!(pattern(&fields("2026-06-09T09:00", r)).is_err(), "{r}");
         }
+    }
+
+    #[test]
+    fn a_window_is_split_down_to_single_days() {
+        let mut r = Reading::start((0, 3 * DAY));
+        assert!(r.split());
+        let l = |r: &Reading| r.parts.iter().map(|p| (p.from / DAY, p.to / DAY)).collect::<Vec<_>>();
+        assert_eq!(l(&r), [(0, 1), (1, 3)]);
+        assert!(!r.split());
+        r.at = 1;
+        assert!(r.split());
+        assert_eq!(l(&r), [(0, 1), (1, 2), (2, 3)]);
+        let again = Reading::read(&r.position().unwrap(), (5, 6)).unwrap();
+        assert!(again.listing && again.at == 1 && l(&again) == l(&r));
+        // The link that earlier versions kept.
+        let old = Reading::read(&Position::new("https://graph.example/delta?x=1").unwrap(), (0, DAY)).unwrap();
+        assert!(!old.listing && old.parts[0].link.as_deref() == Some("https://graph.example/delta?x=1"));
+        assert_eq!(Reading::read(&Position::new("nonsense").unwrap(), (0, DAY)).err(), Some(Error::PositionRejected));
     }
 
     #[test]
