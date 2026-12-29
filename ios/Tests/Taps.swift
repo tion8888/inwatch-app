@@ -1222,7 +1222,8 @@ import XCTest
         let there = e.frame.midX, time = e.label
         // To the next day, at the same time.
         drag(CGVector(dx: hours.frame.width * 0.29, dy: 0))
-        XCTAssertGreaterThan(e.frame.midX, there + 80)
+        // Beside other events it was narrow, so how far its middle moves depends on them.
+        XCTAssertGreaterThan(e.frame.minX, there)
         // Something else can be at that time there.
         func bare(_ s: String) -> String { s.replacingOccurrences(of: ", overlaps another event", with: "") }
         XCTAssertEqual(bare(e.label), bare(time))
@@ -1261,9 +1262,14 @@ import XCTest
         look(app, "Work Week")
         sleep(1)
         picture(app, "63 work week")
-        // The hours start at the present one. At night, the morning is further down.
-        for _ in 0..<6 where !one.isHittable { names.swipeUp(velocity: .slow) }
-        XCTAssert(one.isHittable)
+        // The hours start near the present one. At night, the morning is further down, and at noon it is further up.
+        func whole() -> Bool { one.isHittable && one.frame.minY >= names.frame.minY && one.frame.maxY <= names.frame.maxY }
+        for _ in 0..<6 where !whole() {
+            // A swipe would go too far.
+            let by = min(max(names.frame.midY - one.frame.midY, -200), 200), from = names.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: by > 0 ? 0.1 : 0.9))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: by)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        XCTAssert(whole())
         one.tap()
         wait(app.buttons["Edit"])
         phone.orientation = .portrait

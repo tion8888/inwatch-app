@@ -344,17 +344,27 @@ struct AlreadyOpen: LocalizedError {
     var warnsOfFile: Bool { setting("attachment.warn") != "no" }
     var undoSeconds: Int { setting("undo.seconds").flatMap(Int.init) ?? 10 }
 
-    /// Read once, because the list asks for some of them for every row.
-    private var settings: [String: String?] = [:]
-    func setting(_ name: String) -> String? {
-        if let v = settings[name] { return v }
+    /// Those that changed since the start. Any change redraws every view that reads a setting, and an open menu can lose a tap to that.
+    private var settings: [String: String] = [:]
+    func setting(_ name: String) -> String? { settings[name] ?? noted(name) }
+    func set(_ name: String, _ value: String) {
+        settings[name] = value
+        keep(name, value)
+    }
+    /// What InWatch only remembers for itself, such as the last reminder. No view may read it, because it would not hear of a change.
+    /// Read once, because the list asks for some settings for every row.
+    func noted(_ name: String) -> String? {
+        if let v = notes[name] { return v }
         let v = (try? core.setting(name: name)) ?? nil
-        // Not while a view is being drawn.
-        Task { if settings[name] == nil { settings[name] = .some(v) } }
+        notes[name] = .some(v)
         return v
     }
-    func set(_ name: String, _ value: String) {
-        settings[name] = .some(value)
+    func note(_ name: String, _ value: String) {
+        notes[name] = .some(value)
+        keep(name, value)
+    }
+    @ObservationIgnored private var notes: [String: String?] = [:]
+    private func keep(_ name: String, _ value: String) {
         // One after the other, and not on the main thread: while much mail comes in, a write can wait a second for its turn.
         let before = keeping, core = core
         keeping = Task {

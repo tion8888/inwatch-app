@@ -91,9 +91,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     }
     /// Snoozed messages that came back since the last look, also while InWatch was starting.
     private func back() {
-        guard let last = mail.setting("snooze.told").flatMap(Moment.init) else { mail.set("snooze.told", "\(Moment.now)"); return }
+        guard let last = mail.noted("snooze.told").flatMap(Moment.init) else { mail.note("snooze.told", "\(Moment.now)"); return }
         guard let l = try? mail.core.woken(since: last), let newest = l.map(\.until).max() else { return }
-        mail.set("snooze.told", "\(newest)")
+        mail.note("snooze.told", "\(newest)")
         // One for a conversation, even if several of its messages were snoozed.
         var seen: Set<Int64> = []
         let new = l.map(\.message).filter { m in seen.insert((try? mail.core.conversation(message: m))?.map(\.id).min() ?? m).inserted }
@@ -126,7 +126,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         if let o = newest[a.id], o == n { return }
         newest[a.id] = n
         #if os(iOS)
-        mail.set("account.\(a.id).seen", "\(n.id) \(n.date)")
+        mail.note("account.\(a.id).seen", "\(n.id) \(n.date)")
         #endif
     }
     /// iOS often ends the app and starts it again to look for mail. What came in between is news, unless the person
@@ -134,7 +134,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     private func before(_ a: Account) -> (id: Int64, date: Int64)? {
         #if os(iOS)
         guard UIApplication.shared.applicationState == .background else { return nil }
-        let p = (mail.setting("account.\(a.id).seen") ?? "").split(separator: " ").compactMap { Int64($0) }
+        let p = (mail.noted("account.\(a.id).seen") ?? "").split(separator: " ").compactMap { Int64($0) }
         return p.count == 2 ? (p[0], p[1]) : nil
         #else
         nil
@@ -152,9 +152,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         guard mail.planner?.calendars.isEmpty == false else { return }
         let now = Moment.now, core = mail.core, zone = mail.planner.zone.identifier
         // Starts here the first time, and again if the clock was set back.
-        guard let last = mail.setting("calendar.reminded").flatMap(Moment.init), last <= now else { mail.set("calendar.reminded", "\(now)"); return }
+        guard let last = mail.noted("calendar.reminded").flatMap(Moment.init), last <= now else { mail.note("calendar.reminded", "\(now)"); return }
         guard let l = try? await away({ try core.eventReminders(from: max(last, now - 86_400_000), to: now, zone: zone) }) else { return }
-        mail.set("calendar.reminded", "\(now)")
+        mail.note("calendar.reminded", "\(now)")
         guard mail.reminds else { return }
         var seen: Set<String> = []
         for r in l {

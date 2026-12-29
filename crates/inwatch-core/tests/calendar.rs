@@ -17,6 +17,7 @@ use inwatch_core::{
         trial::{self, OwnOnly, Patience},
     },
     graph::Graph,
+    provider::{Error, Position},
     store::{Store, now_ms},
 };
 use jiff::{ToSpan, civil::Date, tz::TimeZone};
@@ -349,6 +350,20 @@ async fn a_position_that_always_fails_is_given_up() {
         near(&st).len() == 2
     })
     .await;
+}
+
+/// The test server forgets its lists when it starts again, and says so.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_position_the_server_does_not_know_is_replaced() {
+    let (one, two) = (start(Microsoft::new()).await, start(Microsoft::new()).await);
+    let day = today();
+    two.elsewhere("POST", M, &[], json!({"subject": "New", "start": m_time(day, 9), "end": m_time(day, 10)}));
+    let c = Target { remote_id: "cal=main".into(), zone: NY.into() };
+    let window = (at(day, 0, 0).at(&TimeZone::UTC), at(day + 7.days(), 0, 0).at(&TimeZone::UTC));
+    let first = microsoft(&one.url).changes(&c, None, window).await.unwrap();
+    let moved = Position::new(&first.next.as_str().replace(&one.url, &two.url)).unwrap();
+    assert!(matches!(microsoft(&two.url).changes(&c, Some(&moved), window).await, Err(Error::PositionRejected)));
+    assert_eq!(microsoft(&two.url).changes(&c, None, window).await.unwrap().items.len(), 1);
 }
 
 /// SYNC-9: throwing away the local copy never loses what the person did.

@@ -296,6 +296,12 @@ impl Microsoft {
         {
             return e(s, "internalServerError");
         }
+        // A list from an earlier run of this server is as unknown as one that Microsoft has forgotten.
+        let token = a.q("$skiptoken").or(a.q("$deltatoken"));
+        let known = |t: &str| t.split('-').next().and_then(|n| n.parse().ok()).is_some_and(|n: usize| n < self.lists.len());
+        if token.is_some_and(|t| !known(t)) {
+            return e(410, "syncStateNotFound");
+        }
         let (list, from) = if let Some(t) = a.q("$skiptoken") {
             let (l, n) = t.split_once('-').unwrap();
             (l.parse().unwrap(), n.parse().unwrap())
