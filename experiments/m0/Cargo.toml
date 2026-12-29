@@ -1,0 +1,20 @@
+[workspace]
+resolver = "3"
+members = ["fake-gmail", "sync", "search", "parser", "bridge"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+axum = "0.8.9"
+tokio = { version = "1.55", features = ["full"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "query", "rustls"] }
+rusqlite = { version = "0.44", features = ["bundled-sqlcipher-vendored-openssl"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.23"
+
+[profile.dev]
+opt-level = 1

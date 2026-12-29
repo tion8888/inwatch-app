@@ -1,0 +1,17 @@
+[package]
+name = "m0-bridge"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+uniffi = { version = "0.33", features = ["cli"] }
+rusqlite.workspace = true
+
+[lib]
+crate-type = ["staticlib", "cdylib", "lib"]
+name = "m0_bridge"
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bindgen.rs"

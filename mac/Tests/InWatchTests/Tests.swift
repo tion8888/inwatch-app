@@ -1,0 +1,231 @@
+import AppKit
+import Bridge
+import Foundation
+import Testing
+
+@testable import InWatch
+
+private func outgoing(_ s: Sending, at: Moment? = nil, takingBack: Bool = false, reason: String? = nil) -> Outgoing {
+    let me = Address(name: "", address: "someone@example.com")
+    let d = Draft(from: me, to: [me], cc: [], bcc: [], subject: "", text: "", html: nil, inReplyTo: nil, references: [], thread: nil)
+    return Outgoing(id: 1, account: 1, state: s, draft: d, sendAt: at, acceptedAt: nil, takingBack: takingBack, reason: reason, nextStep: nil)
+}
+
+@Suite struct OutboxTable {
+    let now: Moment = 1_800_000_000_000
+    private func state(_ o: Outgoing, _ problem: String? = nil) -> OutboxState { OutboxState(o, sendProblem: problem, now: now) }
+
+    /// UI-4: every core state shows the label and actions of the table in docs/ui-spec.md.
+    @Test func everyState() {
+        var s = state(outgoing(.queued, at: now + 8000))
+        #expect(s.label == "Sending" && s.main == .undo && s.others == [.now])
+        s = state(outgoing(.queued, at: now + 86_400_000))
+        #expect(s.main == .time && s.others.contains(.now) && !s.needsYou)
+        s = state(outgoing(.submitting, at: now - 1000), "Sign in again")
+        #expect(s.label == "Not sent" && s.main == .signIn && s.others == [.takeBack] && s.needsYou)
+        s = state(outgoing(.queued, at: now - 1000), "Cannot reach the mail service")
+        #expect(s.label == "Not sent" && s.main == .retry)
+        s = state(outgoing(.submitting, at: now - 31_000))
+        #expect(s.label == "Waiting" && s.main == .takeBack && s.others.isEmpty)
+        s = state(outgoing(.submitting, at: now - 31_000, takingBack: true))
+        #expect(s.label == "Checking" && s.main == nil && s.others.isEmpty)
+        s = state(outgoing(.failed, reason: "No such address"))
+        #expect(s.label == "Not sent" && s.main == .correct && s.why == "No such address." && s.needsYou)
+        s = state(outgoing(.uncertain))
+        #expect(s.label == "Unclear" && s.main == .check && s.others == [.again, .mark] && s.needsYou)
+        s = state(outgoing(.accepted))
+        #expect(s.label == "Sent, checking" && s.main == nil)
+    }
+}
+
+@Suite struct Lists {
+    private func packed(_ dates: [Int64]) -> Data {
+        dates.enumerated().reduce(into: Data()) { d, e in
+            for v in [Int64(e.offset), e.element, Int64(e.offset) + 1000] { withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) } }
+        }
+    }
+    @Test func headingsAndRows() {
+        let l = Listing(packed: packed([95, 91, 88, 42, 41, 40, 3])) { ("\($0 / 10)", $0 / 10 * 10) }
+        #expect(l.sections.map(\.title) == ["9", "8", "4", "0"])
+        #expect(l.rows == 11)
+        #expect(l.line(0) == .heading("9") && l.line(1) == .entry(0) && l.line(3) == .heading("8") && l.line(10) == .entry(6))
+        for i in l.entries.indices { #expect(l.line(l.row(ofEntry: i)) == .entry(i)) }
+        #expect(l.index(of: 1003) == 3)
+        #expect(Listing(packed: Data()) { _ in ("", 0) }.rows == 0)
+    }
+    @Test func largeListIsQuick() {
+        let now = Date.now, all = packed((0..<300_000).map { Moment(now) - Int64($0) * 900_000 })
+        let took = ContinuousClock().measure { #expect(Listing(packed: all) { Words.heading($0, now: now) }.entries.count == 300_000) }
+        #expect(took < .milliseconds(100), "\(took)")
+    }
+    @Test func daysInWords() {
+        let now = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 23, hour: 12))!
+        func heading(_ days: Double) -> String { Words.heading(Moment(now.addingTimeInterval(-86400 * days)), now: now).title }
+        #expect(heading(0) == "Today" && heading(1) == "Yesterday" && heading(9) == "Last week" && heading(400).contains("2025"))
+    }
+}
+
+@Suite struct Details {
+    /// SEND-2: times that have passed are not offered.
+    @Test func sendLaterOffersOnlyTheFuture() {
+        for hour in [9, 18] {
+            for day in 20...27 {
+                let now = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour))!
+                let l = Later.suggestions(now: now)
+                #expect(l.allSatisfy { $0.1 > now } && l.contains { $0.0 == "This afternoon" } == (hour == 9))
+                #expect(Set(l.map(\.1)).count == l.count, "nothing twice")
+                if let m = l.first(where: { $0.0 == "Monday morning" }) { #expect(Calendar.current.component(.weekday, from: m.1) == 2) }
+            }
+        }
+    }
+    @Test func attachmentNamesStayInTheirFolder() {
+        #expect(Attachment.safe("../../a.txt") == "-..-a.txt")
+        #expect(Attachment.safe("") == "Attachment" && Attachment.safe("..") == "Attachment")
+        #expect(Attachment.safe("report.pdf") == "report.pdf")
+    }
+    /// A copy that another app changed may still be open there.
+    @Test func copiesGoWhenInWatchQuits() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "copies-\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (same, edited) = (folder.appending(path: "same.txt"), folder.appending(path: "edited.txt"))
+        for u in [same, edited] { try Data("a".utf8).write(to: u); Copies.made(u) }
+        try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(60)], ofItemAtPath: edited.path(percentEncoded: false))
+        Copies.remove()
+        #expect(!FileManager.default.fileExists(atPath: same.path(percentEncoded: false)))
+        #expect(FileManager.default.fileExists(atPath: edited.path(percentEncoded: false)))
+    }
+    @Test func theDemoUsesOnlyThisComputer() {
+        #expect(Demo(["INWATCH_DEMO": "me@example.com=http://127.0.0.1:1", "INWATCH_DEMO_FOLDER": "/tmp/x"]) != nil)
+        #expect(Demo(["INWATCH_DEMO": "me@example.com=https://example.com", "INWATCH_DEMO_FOLDER": "/tmp/x"]) == nil)
+    }
+    @Test func linksThatSaySomethingElse() {
+        #expect(linkMismatch(text: "www.bank.example", address: "https://evil.example/")?.leadsTo == "evil.example")
+        #expect(linkMismatch(text: "Read more", address: "https://evil.example/") == nil)
+    }
+    @Test func plainTextIsEscapedAndLinked() {
+        let h = Pages.linked("<b> see https://example.com/?a=1&b=2 now")
+        #expect(h.contains("&lt;b&gt;") && h.contains("href=\"https://example.com/?a=1&amp;b=2\"") && !h.contains("<b>"))
+        #expect(!Pages.linked("file:///etc/passwd").contains("href"))
+    }
+    /// Remote content stays blocked by the page itself until the person asks.
+    @Test func remotePicturesNeedPermission() {
+        let b = Body(text: nil, html: "<img src=\"https://example.com/a.png\">", remotePictures: true)
+        #expect(!Pages.reading(b, pictures: false).contains("data: https:"))
+        #expect(Pages.reading(b, pictures: true).contains("img-src cid: data: https:"))
+        #expect(Pages.reading(b, pictures: true).contains("default-src 'none'"))
+    }
+    @Test func signaturesInPlainWords() {
+        let html = Pages.fresh(signature: "<b>Pat</b>", text: "One\n\nTwo & three")
+        #expect(html.contains("<div>Two &amp; three</div>") && html.contains("inwatch-signature"))
+        #expect(!Pages.withoutSheets("a<style>p{}</style>b").contains("style"))
+    }
+    /// The database key is locked by this Mac's Secure Enclave and comes back unchanged. Touches no Keychain.
+    @Test func databaseKeyIsLockedAndUnlocked() throws {
+        let key = Data((0..<32).map { _ in UInt8.random(in: 0...255) })
+        let l = try Vault.lock(key)
+        #expect(l.enclave != nil && !l.key.contains(key))
+        #expect(try Vault.unlock(l) == key)
+        var broken = l
+        broken.key[20] ^= 1
+        #expect(throws: (any Error).self) { try Vault.unlock(broken) }
+    }
+    /// UI-2: at least 4.5 to 1 in both modes, on every background the text appears on.
+    @Test func contrast() {
+        for dark in [false, true] {
+            let look = NSAppearance(named: dark ? .darkAqua : .aqua)!
+            look.performAsCurrentDrawingAppearance {
+                var pairs = [(Theme.mainText, Theme.main), (Theme.needsText, Theme.needs), (Theme.needsText, Theme.selection), (Theme.needsText, Theme.reading), (Theme.markText, Theme.mark)]
+                for t in [Theme.ink, Theme.ink2, Theme.ink3] { for b in [Theme.reading, Theme.list, Theme.selection] { pairs.append((t, b)) } }
+                pairs += Theme.tints.map { ($0.text, $0.fill) }
+                for (a, b) in pairs {
+                    let (x, y) = (light(a), light(b)), ratio = (max(x, y) + 0.05) / (min(x, y) + 0.05)
+                    #expect(ratio >= 4.5, "\(ratio) dark \(dark) \(a) \(b)")
+                }
+            }
+        }
+    }
+    private func light(_ c: NSColor) -> Double {
+        let s = c.usingColorSpace(.sRGB)!
+        let l = [s.redComponent, s.greenComponent, s.blueComponent].map { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
+        return 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]
+    }
+}
+
+@Suite struct Reminders {
+    @Test func onlyNewMailIsNews() {
+        let now: Moment = 1_800_000_000_000
+        func e(_ id: Int64, _ ago: Int64) -> Entry { Entry(message: id, date: now - ago, conversation: id) }
+        let l = [e(12, 1000), e(5, 2000), e(13, 60_000), e(14, 90_000_000), e(15, 4_000_000)]
+        #expect(Notifier.new(l, after: (10, now - 120_000), now: now).map(\.message) == [12, 13])
+    }
+    @Test func forgottenFile() {
+        #expect(Writing.speaksOfFile("Please see the attached plan") && Writing.speaksOfFile("Attachment follows"))
+        #expect(!Writing.speaksOfFile("She is a military attaché. No detachments."))
+    }
+}
+
+@Suite struct OtherServices {
+    private func tried(_ r: String?, _ s: String?, _ c: String?, wrong: Bool) -> Tried {
+        let h = MailServer(host: "h", port: 1, protection: .tls, user: "u")
+        return Tried(servers: Servers(address: "a@x.example", receiving: h, sending: h, calendars: nil, calendarUser: "u", aliases: []), receivingProblem: r, sendingProblem: s, calendarProblem: c, calendars: nil, wrongPassword: wrong)
+    }
+    @Test func oneWrongPasswordIsSaidOnce() {
+        let no = "The name or the password was not accepted. The service says: "
+        #expect(OtherAccount.words(tried(no + "A", no + "B", no + "C", wrong: true)) == [no + "A"])
+        #expect(OtherAccount.words(tried(no + "A", "Too slow", nil, wrong: true)) == ["Receiving: \(no)A", "Sending: Too slow"])
+        #expect(OtherAccount.words(tried(nil, no + "B", nil, wrong: true)) == ["Sending: \(no)B"])
+    }
+    @Test func addresses() {
+        #expect(["ana@icloud.com", " ana@a.example "].allSatisfy(OtherAccount.isAddress))
+        #expect(!["ana", "ana@", "@x.example", "ana@local", "a b@x.example", "a@b@c.example", "a@x."].contains(where: OtherAccount.isAddress))
+    }
+    /// The app keeps its mailbox until it ends, and work that is under way relies on that.
+    private static var open: Mail?
+    /// Every start but the first one is like this.
+    @Test func opensAgainWithAccounts() throws {
+        let f = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: f) }
+        try FileManager.default.createDirectory(at: f, withIntermediateDirectories: true)
+        let d = try #require(Demo(["INWATCH_DEMO": "a@x.example=http://127.0.0.1:1 microsoft:b@y.example=http://127.0.0.1:1", "INWATCH_DEMO_FOLDER": f.path]))
+        final class Silent: Listener { func changed() {} }
+        do {
+            let c = try Core.open(path: f.appending(path: "mail.db").path, key: d.database(exists: false), testServers: d.servers, listener: Silent())
+            _ = try c.addAccount(provider: "google", address: "a@x.example")
+            _ = try c.addAccount(provider: "microsoft", address: "b@y.example")
+        }
+        let m = try Mail(folder: f, keys: d, testServers: d.servers)
+        Self.open = m
+        #expect(m.accounts.count == 2 && m.planner != nil)
+    }
+    @Test func registrationsBuiltIntoTheApp() throws {
+        let f = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: f) }
+        #expect(KeychainKeys.builtIn(.google, in: f) == nil)
+        try FileManager.default.createDirectory(at: f.appending(path: "Registrations"), withIntermediateDirectories: true)
+        try "id".write(to: f.appending(path: "Registrations/microsoft"), atomically: true, encoding: .utf8)
+        #expect(KeychainKeys.builtIn(.microsoft, in: f) == "id" && KeychainKeys.builtIn(.google, in: f) == nil)
+    }
+    @Test func inTheDemo() throws {
+        let d = try #require(Demo(["INWATCH_DEMO": "imap:c@z.example=imap://127.0.0.1:3/4 calendar:c@z.example=http://127.0.0.1:5", "INWATCH_DEMO_FOLDER": "/tmp/x"]))
+        let s = try #require(d.found("c@z.example"))
+        #expect(d.servers.isEmpty && s.receiving.port == 3 && s.sending.port == 4 && s.calendars == "http://127.0.0.1:5" && d.found("d@z.example") == nil)
+    }
+}
+
+@Suite struct Demos {
+    @Test func bothServices() throws {
+        let d = try #require(Demo(["INWATCH_DEMO": "a@x.example=http://127.0.0.1:1 microsoft:b@y.example=http://127.0.0.1:2", "INWATCH_DEMO_FOLDER": "/tmp/x"]))
+        #expect(d.servers == ["a@x.example": "http://127.0.0.1:1", "b@y.example": "http://127.0.0.1:2"] && d.microsoft == ["b@y.example"])
+        #expect(d.server(.google) == "http://127.0.0.1:1" && d.server(.microsoft) == "http://127.0.0.1:2")
+        #expect(Demo([:]) == nil)
+    }
+}
+
+@Suite struct Colors {
+    /// SwiftUI asks for colors on background threads too. If that ends the app, it ends these tests as well.
+    @Test func onAnyThread() async {
+        let c = Theme.ink
+        #expect(await Task.detached { c.usingColorSpace(.sRGB) != nil }.value)
+    }
+}

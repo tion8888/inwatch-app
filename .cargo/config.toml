@@ -1,0 +1,3 @@
+[env]
+# Many tests force their data onto the disk, which holds up every other test. More at once makes them fail.
+RUST_TEST_THREADS = "4"

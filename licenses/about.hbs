@@ -1,0 +1,15 @@
+InWatch is built with the following Rust libraries. Each license is followed by the libraries it applies to and its text.
+
+{{#each licenses}}
+------------------------------------------------------------------------
+
+{{{name}}}
+
+Used by:
+{{#each used_by}}
+- {{{crate.name}}} {{{crate.version}}}{{#if crate.repository}}, {{{crate.repository}}}{{/if}}
+{{/each}}
+
+{{{text}}}
+
+{{/each}}

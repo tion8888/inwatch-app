@@ -1,0 +1,49 @@
+name: Core
+# In a private repository, a run takes up to 45 minutes of the allowance at GitHub. So there it runs only when asked to:
+# git push origin HEAD:windows/check
+# In a public one it costs nothing, and runs for every change to the core.
+on:
+  pull_request:
+    paths: ["crates/**", "Cargo.*", "rust-toolchain.toml", ".github/workflows/core.yml"]
+  push:
+    branches: [main, "windows/**"]
+    paths: ["crates/**", "Cargo.*", "rust-toolchain.toml", ".github/workflows/core.yml"]
+concurrency:
+  group: core-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  linux:
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: cargo test --locked --release
+  windows:
+    if: ${{ !github.event.repository.private || startsWith(github.ref, 'refs/heads/windows/') }}
+    # The Mac covers macOS, iOS and Android. Windows needs a Windows machine.
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@v4
+        id: cache
+        with:
+          path: target
+          key: ${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
+          restore-keys: ${{ runner.os }}-
+      - run: cargo test --locked -p inwatch-core --no-run
+      # Kept even when a test fails, because compiling takes most of the time.
+      - uses: actions/cache/save@v4
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - run: cargo test --locked -p inwatch-core -- --nocapture --test-threads=2
+        timeout-minutes: 25

@@ -1,0 +1,11 @@
+InWatch
+Copyright 2026 Tony Fabrikant
+
+The rules for pronouncing English in apple/KokoroLite/Sources/KokoroLite/English.swift are a shorter version, written for InWatch,
+of those in FluidAudio by FluidInference (Apache License 2.0), https://github.com/FluidInference/FluidAudio
+
+crates/inwatch-core/src/calendar/windows_zones.txt is made from Unicode CLDR.
+Copyright Unicode, Inc. License: https://www.unicode.org/license.txt
+
+The notices of the libraries, voices and engines inside the finished apps are in apple/KokoroLite/Sources/KokoroLite/Notices
+and in licenses/FluidAudio.txt.

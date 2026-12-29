@@ -1,0 +1,22 @@
+target/
+*.db
+*.db-*
+.DS_Store
+# OAuth client details and tokens never go in the repo
+secrets/
+client_secret*.json
+
+# Made by mac/build.sh
+mac/.build/
+mac/build/
+mac/Generated/
+
+.build/
+
+# Made by ios/build.sh
+ios/Generated/
+ios/build/
+xcuserdata/
+
+# Made by apple/KokoroLite/onnxruntime/build.sh
+apple/KokoroLite/onnxruntime/build/

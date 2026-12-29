@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Scheme LastUpgradeVersion="2710" version="1.7">
+   <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES">
+      <BuildActionEntries>
+         <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
+            <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="D7840C287D7F8FAE2CE33501" BuildableName="InWatch.app" BlueprintName="InWatch" ReferencedContainer="container:InWatch.xcodeproj"></BuildableReference>
+         </BuildActionEntry>
+      </BuildActionEntries>
+   </BuildAction>
+   <TestAction buildConfiguration="Debug" shouldUseLaunchSchemeArgsEnv="YES">
+      <Testables>
+         <TestableReference skipped="NO">
+            <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="5A433B16DF551320C850D5DA" BuildableName="Tests.xctest" BlueprintName="Tests" ReferencedContainer="container:InWatch.xcodeproj"></BuildableReference>
+         </TestableReference>
+      </Testables>
+   </TestAction>
+   <LaunchAction buildConfiguration="Debug" allowLocationSimulation="NO">
+      <BuildableProductRunnable><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="D7840C287D7F8FAE2CE33501" BuildableName="InWatch.app" BlueprintName="InWatch" ReferencedContainer="container:InWatch.xcodeproj"></BuildableReference></BuildableProductRunnable>
+   </LaunchAction>
+   <ProfileAction buildConfiguration="Release"></ProfileAction>
+   <AnalyzeAction buildConfiguration="Debug"></AnalyzeAction>
+   <ArchiveAction buildConfiguration="Release" revealArchiveInOrganizer="YES"></ArchiveAction>
+</Scheme>
