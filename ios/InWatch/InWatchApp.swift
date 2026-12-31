@@ -118,6 +118,7 @@ final class Away {
         await mail.settled()
         // About as long as iOS allows, with time to spare for closing.
         let end = Moment.now + 20_000
+        while !mail.arrivals.isEmpty, .now < end, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(200)) }
         func going() -> [Outgoing] {
             mail.readOutgoing()
             return mail.outgoing.filter { o in

@@ -134,25 +134,27 @@ private struct Composer: View {
             FormatMenu(page: { writing.page }, changed: writing.touched)
             Button("Send Later", systemImage: "clock") { choosingTime = true }.frame(minWidth: 44, minHeight: 44).disabled(writing.sending || nobody)
             Button("Offer Times", systemImage: "calendar.badge.clock") { Keyboard.leave(); writing.offersTimes = true }.frame(minWidth: 44, minHeight: 44)
-            Text(writing.saved ? "Draft saved" : "Saving…").font(.footnote).foregroundStyle(Color.ink2)
+            Text(writing.adding ? "Adding files…" : writing.saved ? "Draft saved" : "Saving…").font(.footnote).foregroundStyle(Color.ink2)
             Spacer()
             Button("Delete Draft", systemImage: "trash") { asksDiscard = true }.frame(minWidth: 44, minHeight: 44)
         }
         .labelStyle(.iconOnly).font(.body).tint(Color.ink).padding(.horizontal, 8).background(Color(nsColor: Theme.reading)).overlay(alignment: .top) { Divider() }
     }
     private func attach(_ l: [PhotosPickerItem]) {
-        Task {
+        mail.arrivals.add(to: writing.id) {
+            var all = true
             for (i, p) in l.enumerated() {
                 do {
-                    guard let d = try await p.loadTransferable(type: Data.self) else { continue }
+                    guard let d = try await p.loadTransferable(type: Data.self) else { throw VaultError("Photo \(i + 1) could not be read.") }
                     let kind = p.supportedContentTypes.first
                     let folder = FileManager.default.temporaryDirectory.appending(path: "Attachments/\(UUID().uuidString)")
                     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                     let u = folder.appending(path: "Photo \(i + 1).\(kind?.preferredFilenameExtension ?? "jpg")")
                     try d.write(to: u, options: .completeFileProtection)
                     writing.attach([u])
-                } catch { writing.problem = error.words }
+                } catch { writing.problem = error.words; all = false }
             }
+            return all
         }
     }
     private func send(at: Moment? = nil, sure: Bool = false) {

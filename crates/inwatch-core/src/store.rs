@@ -156,7 +156,15 @@ CREATE TABLE setting(name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT
     crate::keep::TABLES,
     crate::calendar::proposal::TABLES,
     crate::rule_work::ASKING,
+    ATTACHMENT_IDS,
 ];
+
+/// SQLite gives the number of a removed attachment to the next one. A download that ends late would then be saved as
+/// another message's file, so each number is used only once.
+const ATTACHMENT_IDS: &str = "
+CREATE TABLE attachment_last(id INTEGER NOT NULL) STRICT;
+INSERT INTO attachment_last SELECT coalesce(max(id), 0) FROM attachment;
+";
 
 /// Numbers that the interface asks for all the time. Counting 100,000 messages at every change would keep the
 /// computer busy, so they are kept up to date with the messages, in the same transaction.
@@ -1274,11 +1282,12 @@ fn save_content(tx: &Transaction, message: i64, c: &Content) -> Result<()> {
     tx.prepare_cached("INSERT OR REPLACE INTO content VALUES(?, ?, ?)")?.execute(params![message, c.text, c.html])?;
     for a in &c.attachments {
         let Attachment { part, remote_id, name, mime, content_id, size, data } = a;
+        let id: i64 = tx.prepare_cached("UPDATE attachment_last SET id = id + 1 RETURNING id")?.query_row([], |r| r.get(0))?;
         tx.prepare_cached(
-            "INSERT INTO attachment(message, part, remote_id, name, mime, content_id, size, data) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-             ON CONFLICT DO UPDATE SET remote_id = ?3, data = coalesce(?8, data)",
+            "INSERT INTO attachment(message, part, remote_id, name, mime, content_id, size, data, id) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+             ON CONFLICT(message, part) DO UPDATE SET remote_id = ?3, data = coalesce(?8, data)",
         )?
-        .execute(params![message, part, remote_id, name, mime, content_id, size, data])?;
+        .execute(params![message, part, remote_id, name, mime, content_id, size, data, id])?;
     }
     Ok(())
 }
@@ -1394,6 +1403,77 @@ mod tests {
         assert_eq!((counts(1), counts(2), counts(3)), (None, Some([1, 0, 0, 0]), Some([0; 4])));
     }
 
+    fn with_file(data: Option<&[u8]>) -> Content {
+        let a = Attachment {
+            part: "1".into(),
+            remote_id: Some("r".into()),
+            name: "report.pdf".into(),
+            mime: "application/pdf".into(),
+            content_id: None,
+            size: 5,
+            data: data.map(<[u8]>::to_vec),
+        };
+        Content { attachments: vec![a], ..Content::default() }
+    }
+
+    /// A message is deleted while its file is on the way, and another account's file comes right after it.
+    #[test]
+    fn a_late_download_never_reaches_another_attachment() {
+        let st = Store::open(&temp("late"), &Key([1; 32])).unwrap();
+        let (a, b) = (st.add_account("t", "a@example.com").unwrap(), st.add_account("t", "b@example.com").unwrap());
+        let arrive = |account: i64, c: &Content| {
+            let mut db = st.w();
+            let tx = db.transaction().unwrap();
+            tx.execute("INSERT INTO message(account, remote_id, stage) VALUES(?, 'm', 2)", [account]).unwrap();
+            let m = tx.last_insert_rowid();
+            save_content(&tx, m, c).unwrap();
+            tx.commit().unwrap();
+            m
+        };
+        let m = arrive(a, &with_file(None));
+        let old = st.attachments(m).unwrap()[0].id;
+        st.w().execute("DELETE FROM message WHERE id = ?", [m]).unwrap();
+        let other = st.attachments(arrive(b, &with_file(Some(b"other")))).unwrap()[0].id;
+        assert_ne!(old, other);
+        assert!(st.attachment(old).unwrap().is_none() && st.attachment_data(old).unwrap().is_none());
+        st.save_attachment(old, Ok(b"first")).unwrap();
+        st.save_attachment(old, Err("failed")).unwrap();
+        assert_eq!(
+            (st.attachment_data(other).unwrap().as_deref(), st.attachment(other).unwrap().unwrap().error),
+            (Some(&b"other"[..]), None)
+        );
+    }
+
+    /// The same for mail that was here before the numbers were kept.
+    #[test]
+    fn attachments_from_before_keep_their_numbers() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.pragma_update(None, "foreign_keys", true).unwrap();
+        let before = MIGRATIONS.iter().position(|m| *m == ATTACHMENT_IDS).unwrap();
+        migrate(&mut db, &MIGRATIONS[..before]).unwrap();
+        db.execute_batch(
+            "INSERT INTO account(id, provider, address) VALUES(1, 't', 'a');
+             INSERT INTO message(id, account, remote_id, stage) VALUES(1, 1, 'a', 2), (2, 1, 'b', 2);
+             INSERT INTO attachment(id, message, part, name, mime, size) VALUES(3, 1, '1', 'x', 'a/b', 1), (7, 1, '2', 'y', 'a/b', 1);",
+        )
+        .unwrap();
+        migrate(&mut db, MIGRATIONS).unwrap();
+        db.execute("DELETE FROM attachment WHERE id = 7", []).unwrap();
+        let tx = db.transaction().unwrap();
+        // The second time, only the contents are new.
+        for data in [None, Some(&b"hello"[..])] {
+            save_content(&tx, 2, &with_file(data)).unwrap();
+        }
+        let l: Vec<(i64, Option<Vec<u8>>)> = tx
+            .prepare("SELECT id, data FROM attachment ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(l, [(3, None), (8, Some(b"hello".to_vec()))]);
+    }
+
     #[test]
     fn a_failed_upgrade_changes_nothing() {
         let mut db = Connection::open_in_memory().unwrap();
@@ -1507,6 +1587,8 @@ mod tests {
         left.retain(|(n, _)| *n > 0);
         let kept = [
             (1, "account"),
+            // Goes on, so that no number is used twice.
+            (1, "attachment_last"),
             (1, "identity"),
             // One row each, always.
             (1, "list_version"),

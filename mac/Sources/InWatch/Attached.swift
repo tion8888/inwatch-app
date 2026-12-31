@@ -65,12 +65,12 @@ enum Copies {
         return try write(d, called: name, in: place, of: session)
     }
     nonisolated static func write(_ d: Data, called name: String, in place: String, of s: Session) throws -> URL {
-        var u = s.folder.appending(path: "\(place)/\(name)")
-        if FileManager.default.fileExists(atPath: path(u)) {
-            // The number of a removed attachment can go to another one, even with the same name, so what is in it counts.
+        // One that was changed in another app stays as it is, and the original gets the next place.
+        var u = s.folder.appending(path: "\(place)/\(name)"), n = 1
+        while FileManager.default.fileExists(atPath: path(u)) {
             if untouched(u), (try? Data(contentsOf: u)) == d { return u }
-            // It was changed in another app, or belongs to another message and may be open. This one gets a place of its own.
-            u = s.folder.appending(path: "\(UUID().uuidString)/\(name)")
+            n += 1
+            u = s.folder.appending(path: "\(place)-\(n)/\(name)")
         }
         try FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try d.write(to: u)
@@ -80,6 +80,16 @@ enum Copies {
         // When it was written, kept with the file, so that the next start can tell too.
         if let t = written(u) { _ = t.withCString { setxattr(path(u), mark, $0, strlen($0), 0, XATTR_NOFOLLOW) } }
         return u
+    }
+    /// Puts a copy where the person chose. A file that is there already goes only when the new one is complete beside it.
+    nonisolated static func save(_ from: URL, to: URL) throws {
+        let m = FileManager.default
+        guard m.fileExists(atPath: path(to)) else { return try m.copyItem(at: from, to: to) }
+        let side = try m.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: to, create: true)
+        defer { try? m.removeItem(at: side) }
+        let new = side.appending(path: to.lastPathComponent)
+        try m.copyItem(at: from, to: new)
+        _ = try m.replaceItemAt(to, withItemAt: new, options: .usingNewMetadataOnly)
     }
     /// Removes the copies when InWatch quits. One that was changed in another app stays, because that app may still have it open.
     static func remove() {

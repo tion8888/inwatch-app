@@ -7,6 +7,33 @@ import Bridge
 import Observation
 import UniformTypeIdentifiers
 
+/// Files on their way into messages being written, by message. Sending waits for them.
+@Observable final class Arrivals {
+    private var open: [Int64: Task<Bool, Never>] = [:]
+    /// Messages that go out as soon as their files are there, even if their window is closed by then.
+    var leaving: Set<Int64> = []
+    var isEmpty: Bool { open.isEmpty && leaving.isEmpty }
+    func waits(_ id: Int64) -> Bool { open[id] != nil }
+    /// `work` says whether every file was added.
+    func add(to id: Int64, _ work: @escaping @MainActor () async -> Bool) {
+        let before = open[id], new = Task { await work() }
+        let all = Task { let b = await before?.value ?? true; return await new.value && b }
+        open[id] = all
+        Task { await over(id, all) }
+    }
+    /// Returns when every file is there. False if one could not be added.
+    func done(_ id: Int64) async -> Bool {
+        var worked = true
+        while let t = open[id] { worked = await over(id, t) && worked }
+        return worked
+    }
+    @discardableResult private func over(_ id: Int64, _ t: Task<Bool, Never>) async -> Bool {
+        let r = await t.value
+        if open[id] == t { open[id] = nil }
+        return r
+    }
+}
+
 /// One message being written. It is saved on this Mac as the person types.
 @Observable final class Writing: Identifiable {
     let id: Int64
@@ -92,7 +119,7 @@ import UniformTypeIdentifiers
     func forgotFile() async -> Bool {
         guard mail.warnsOfFile else { return false }
         await readPage()
-        return files.isEmpty && Self.speaksOfFile("\(own ?? "") \(draft.inReplyTo == nil ? draft.subject : "")")
+        return files.isEmpty && !adding && Self.speaksOfFile("\(own ?? "") \(draft.inReplyTo == nil ? draft.subject : "")")
     }
     nonisolated static func speaksOfFile(_ s: String) -> Bool {
         s.firstMatch(of: #/(?i)\b(attached|attachments?|attaching|enclosed)\b/#) != nil
@@ -115,10 +142,12 @@ import UniformTypeIdentifiers
     func readFiles() { files = (try? mail.core.draftFiles(draft: id)) ?? files }
     /// Files the person sees as attached, not the pictures in the text.
     var attached: [DraftFile] { files.filter { $0.contentId == nil } }
+    var adding: Bool { mail.arrivals.waits(id) }
 
     func attach(_ urls: [URL]) {
         let (core, id) = (mail.core, id)
-        Task {
+        mail.arrivals.add(to: id) { [self] in
+            var all = true
             for u in urls {
                 do {
                     try await away {
@@ -127,11 +156,14 @@ import UniformTypeIdentifiers
                         let v = try u.resourceValues(forKeys: [.contentTypeKey, .isDirectoryKey])
                         if v.isDirectory == true { throw VaultError("“\(u.lastPathComponent)” is a folder. Compress it first, then attach the file.") }
                         let mime = v.contentType?.preferredMIMEType ?? "application/octet-stream"
-                        _ = try core.addFile(draft: id, name: u.lastPathComponent, mime: mime, contentId: nil, data: Data(contentsOf: u))
+                        guard try core.addFile(draft: id, name: u.lastPathComponent, mime: mime, contentId: nil, data: Data(contentsOf: u)) != nil else {
+                            throw VaultError("“\(u.lastPathComponent)” was not added, because the message is no longer a draft.")
+                        }
                     }
-                } catch { problem = error.words }
+                } catch { problem = error.words; all = false }
             }
             readFiles()
+            return all
         }
     }
     /// A signature's own pictures become files of this message.
@@ -165,13 +197,27 @@ import UniformTypeIdentifiers
     func send(at later: Moment? = nil) async -> Bool {
         guard !sending else { return false }
         sending = true
-        defer { sending = false }
+        mail.arrivals.leaving.insert(id)
+        defer { sending = false; mail.arrivals.leaving.remove(id) }
         saving?.cancel()
         // An address still being typed counts too.
         Keyboard.leave()
-        await readPage()
-        dropLostPictures()
-        guard await save() else { return false }
+        // More can be added while the text is saved.
+        repeat {
+            guard await mail.arrivals.done(id) else {
+                let words = [problem, "Not every file could be added, so this message was not sent."].compactMap(\.self).joined(separator: " ")
+                problem = words
+                // Its window may be closed by now. Nothing is wrong if it was thrown away.
+                if mail.writings[id] !== self, (try? mail.core.outgoing(id: id)) ?? nil != nil { mail.problem = words }
+                return false
+            }
+            readFiles()
+            await readPage()
+            dropLostPictures()
+            guard await save() else { return false }
+        } while adding
+        // It may have been opened in another window while it waited, and is written there now.
+        guard mail.writings[id] == nil || mail.writings[id] === self else { return false }
         do {
             try mail.core.send(id: id, at: later ?? .now + Moment(mail.undoSeconds) * 1000)
         } catch {
@@ -199,7 +245,7 @@ import UniformTypeIdentifiers
         await save()
         mail.writings[id] = nil
         mail.inWindows.remove(id)
-        if untouched { mail.attempt { try mail.core.discard(id: id) } }
+        if untouched, !adding { mail.attempt { try mail.core.discard(id: id) } }
         mail.readOutgoing()
     }
     func discard() {

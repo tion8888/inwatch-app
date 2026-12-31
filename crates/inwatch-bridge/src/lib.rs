@@ -962,17 +962,32 @@ impl Core {
         let Some(account) = self.store.conversation(message)?.into_iter().find(|m| m.id == message).map(|m| m.account) else {
             return Err(failed("The message is no longer there."));
         };
-        for a in self.store.attachments(message)? {
+        let mut there = self.store.file_list(draft)?;
+        'next: for a in self.store.attachments(message)? {
             let content_id = a.content_id.filter(|_| a.mime.starts_with("image/"));
-            let there = |f: &outbox::FileInfo| f.content_id == content_id && f.name == a.name;
-            if (only_inline && content_id.is_none()) || self.store.file_list(draft)?.iter().any(there) {
+            if only_inline && content_id.is_none() {
                 continue;
             }
             if !a.ready {
                 self.download(account, a.id).await?;
             }
             let data = self.store.attachment_data(a.id)?.ok_or_else(|| failed("The attachment could not be read."))?;
-            self.store.add_file(draft, &File { name: a.name, mime: a.mime, content_id, data })?;
+            // Two files can have the same name, so only the contents tell. Each file there counts for one.
+            for i in 0..there.len() {
+                let f = &there[i];
+                if f.content_id == content_id
+                    && f.name == a.name
+                    && f.size == data.len() as i64
+                    && self.store.file_data(f.id)?.as_ref() == Some(&data)
+                {
+                    there.remove(i);
+                    continue 'next;
+                }
+            }
+            if self.store.add_file(draft, &File { name: a.name, mime: a.mime, content_id, data })?.is_none() {
+                // Nothing is missing in a draft that was thrown away.
+                return if self.store.outgoing(draft)?.is_none() { Ok(()) } else { Err(failed("The message is no longer a draft.")) };
+            }
         }
         Ok(())
     }

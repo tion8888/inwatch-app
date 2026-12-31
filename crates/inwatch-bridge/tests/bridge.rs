@@ -99,6 +99,11 @@ fn a_first_day() {
     o.draft.to = read_addresses("Pat Example <pat@example.com>".into());
     o.draft.text = "See below".into();
     assert!(core.save_draft(d, o.draft).unwrap());
+    // Two different files with the same name, and one of them twice
+    let reports = [&b"one"[..], b"two", b"two"];
+    for r in reports {
+        core.add_file(d, "report.pdf".into(), "application/pdf".into(), None, r.to_vec()).unwrap().unwrap();
+    }
     let later = i64::MAX / 2;
     core.send(d, later).unwrap();
     assert!(matches!(core.outgoing(d).unwrap().unwrap().state, Sending::Queued));
@@ -108,6 +113,23 @@ fn a_first_day() {
     until("it to be confirmed", || matches!(core.outgoing(d).unwrap().unwrap().state, Sending::Confirmed));
     assert!(!core.reschedule(d, later).unwrap(), "too late for another time");
     assert!(core.set_aside().unwrap().is_empty());
+
+    // Forwarding that message takes every file along, once
+    let mut sent = 0;
+    until("the sent message", || {
+        let all = first(&core.conversations(Query { label: None, ..inbox() }, 0).unwrap());
+        let found =
+            all.iter().take(5).flat_map(|m| core.conversation(*m).unwrap()).find(|m| m.attachments.iter().any(|a| a.name == "report.pdf"));
+        found.inspect(|m| sent = m.id).is_some()
+    });
+    let d = core.answer(sent, Answer::Forward).unwrap().unwrap();
+    for _ in 0..2 {
+        rt.block_on(core.copy_attachments(sent, d, false)).unwrap();
+        let l = core.draft_files(d).unwrap();
+        assert_eq!(l.len(), files.len() + 3);
+        let l = l.iter().filter(|f| f.name == "report.pdf").map(|f| core.draft_file_data(f.id).unwrap().unwrap());
+        assert_eq!(l.collect::<Vec<_>>(), reports);
+    }
 
     drop(core);
     assert!(matches!(Core::open(path, vec![2; 32], HashMap::new(), Box::new(Told(told))), Err(CoreError::WrongKey)));

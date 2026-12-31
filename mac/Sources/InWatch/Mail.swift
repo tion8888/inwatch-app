@@ -135,6 +135,7 @@ struct AlreadyOpen: LocalizedError {
     /// Messages being written that show in a window of their own, not in the reading pane.
     var inWindows: Set<Int64> = []
     var writings: [Int64: Writing] = [:]
+    let arrivals = Arrivals()
     var openWindow: ((String, Int64?) -> Void)?
     var movePicker = false
     var finding = false
@@ -794,11 +795,13 @@ struct AlreadyOpen: LocalizedError {
         attempt { try core.saveDraft(id: id, draft: d) }
         if how == .forward || !Self.sideBySide { showWindow(id) } else { readOutgoing() }
         guard how == .forward || body.html?.contains("cid:") == true else { return }
-        Task {
+        arrivals.add(to: id) { [self] in
+            defer { writings[id]?.readFiles() }
             do { try await core.copyAttachments(message: m.id, draft: id, onlyInline: how != .forward) } catch {
                 problem = "Not every attachment could be added: \(error.words)"
+                return false
             }
-            writings[id]?.readFiles()
+            return true
         }
     }
 

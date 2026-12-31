@@ -364,7 +364,7 @@ struct Composer: View {
             .fixedSize().disabled(writing.sending)
             Button("Attach", systemImage: "paperclip") { chooseFiles() }.help("Attach files")
             Button("Availability", systemImage: "calendar.badge.clock") { writing.offersTimes = true }.help("Offer times from your calendar")
-            Text(writing.saved ? "Draft saved on this Mac" : "Saving…").font(.system(size: 12)).foregroundStyle(Color.ink2).lineLimit(1)
+            Text(writing.adding ? "Adding files…" : writing.saved ? "Draft saved on this Mac" : "Saving…").font(.system(size: 12)).foregroundStyle(Color.ink2).lineLimit(1)
             Spacer()
             if let popOut { Button("Open in Window", systemImage: "arrow.up.forward.app") { popOut() }.labelStyle(.iconOnly).help("Open in a window") }
             Button("Delete Draft", systemImage: "trash") { asksDiscard = true }.labelStyle(.iconOnly).help("Delete draft")

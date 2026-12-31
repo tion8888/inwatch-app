@@ -97,6 +97,19 @@ final class Delegate: NSObject, NSApplicationDelegate {
         Task {
             for w in mail.writings.values { await w.save() }
             await mail.settled()
+            @MainActor func stays(_ title: String, _ text: String) -> Bool {
+                let a = NSAlert()
+                a.messageText = title
+                a.informativeText = text
+                a.addButton(withTitle: "Keep Open")
+                a.addButton(withTitle: "Quit")
+                return a.runModal() == .alertFirstButtonReturn
+            }
+            let patience = Date.now.addingTimeInterval(8)
+            while !mail.arrivals.isEmpty, Date.now < patience { try? await Task.sleep(for: .milliseconds(100)) }
+            if !mail.arrivals.isEmpty, stays("Files are still being added to a message", "If you quit now, they will be missing in the draft.") {
+                return NSApp.reply(toApplicationShouldTerminate: false)
+            }
             let soon = Moment.now + 60_000
             @MainActor func leaving() -> [Outgoing] {
                 mail.readOutgoing()
@@ -109,13 +122,9 @@ final class Delegate: NSObject, NSApplicationDelegate {
             while !leaving().isEmpty, Date.now < end { try? await Task.sleep(for: .milliseconds(100)) }
             // Also those that cannot go out now, for example without a network.
             let left = mail.outgoing.count { [.queued, .submitting].contains($0.state) && ($0.sendAt ?? 0) < soon }
-            if left > 0 {
-                let a = NSAlert()
-                a.messageText = left == 1 ? "A message is not sent yet" : "\(left) messages are not sent yet"
-                a.informativeText = "InWatch sends when it is open. If you quit now, it tries again the next time you open it."
-                a.addButton(withTitle: "Keep Open")
-                a.addButton(withTitle: "Quit")
-                if a.runModal() == .alertFirstButtonReturn { return NSApp.reply(toApplicationShouldTerminate: false) }
+            if left > 0, stays(left == 1 ? "A message is not sent yet" : "\(left) messages are not sent yet",
+                               "InWatch sends when it is open. If you quit now, it tries again the next time you open it.") {
+                return NSApp.reply(toApplicationShouldTerminate: false)
             }
             NSApp.reply(toApplicationShouldTerminate: true)
         }

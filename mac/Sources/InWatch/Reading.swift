@@ -215,10 +215,7 @@ struct AttachmentChip: View {
         p.nameFieldStringValue = from.lastPathComponent
         p.directoryURL = .downloadsDirectory
         guard p.runModal() == .OK, let to = p.url else { return }
-        mail.attempt {
-            if FileManager.default.fileExists(atPath: to.path) { try FileManager.default.removeItem(at: to) }
-            try FileManager.default.copyItem(at: from, to: to)
-        }
+        mail.attempt { try Copies.save(from, to: to) }
     }
 }
 

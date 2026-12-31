@@ -98,11 +98,31 @@ private func outgoing(_ s: Sending, at: Moment? = nil, takingBack: Bool = false,
         // Opening it again must not undo what the person wrote.
         let again = try Copies.write(d, called: "edited.txt", in: "2", of: s)
         #expect(try again != edited && Data(contentsOf: edited) == Data("mine".utf8) && Data(contentsOf: again) == d)
+        #expect(try Copies.write(d, called: "edited.txt", in: "2", of: s) == again && Copies.write(Data("b".utf8), called: "same.txt", in: "1", of: s) == other)
         // Most apps save by putting a new file in place of the old one.
         let replaced = try Copies.write(d, called: "replaced.txt", in: "3", of: s)
         try d.write(to: replaced, options: .atomic)
         Copies.end(s)
         #expect(!there(same) && !there(other) && !there(again) && there(edited) && there(replaced) && !there(s.lockFile))
+    }
+    @Test func savingKeepsTheOldFileUntilTheNewOneIsThere() throws {
+        let f = FileManager.default.temporaryDirectory.appending(path: "save \(UUID())")
+        defer { try? FileManager.default.removeItem(at: f) }
+        try FileManager.default.createDirectory(at: f, withIntermediateDirectories: true)
+        let from = f.appending(path: "from.txt"), to = f.appending(path: "to.txt")
+        try Data("old".utf8).write(to: to)
+        #expect(throws: (any Error).self) { try Copies.save(from, to: to) }
+        #expect(try Data(contentsOf: to) == Data("old".utf8))
+        try Data("new".utf8).write(to: from)
+        var v = URLResourceValues(), marked = from
+        v.quarantineProperties = [kLSQuarantineTypeKey as String: kLSQuarantineTypeEmailAttachment as String]
+        try marked.setResourceValues(v)
+        let fresh = f.appending(path: "fresh.txt")
+        for u in [to, fresh] {
+            try Copies.save(from, to: u)
+            #expect(try Data(contentsOf: u) == Data("new".utf8) && URL(filePath: u.path).resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties != nil)
+        }
+        #expect(try there(from) && FileManager.default.contentsOfDirectory(atPath: f.path).count == 3)
     }
     @Test func startingRemovesOnlyWhatACrashLeft() throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "copies \(UUID())")
@@ -240,6 +260,45 @@ private func outgoing(_ s: Sending, at: Moment? = nil, takingBack: Bool = false,
         Self.open = m
         #expect(m.accounts.count == 2 && m.planner != nil)
     }
+    /// Files can take longer to arrive than the person needs to press Send.
+    @Test func sendingWaitsForFiles() async throws {
+        _ = NSApplication.shared
+        let f = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: f) }
+        try FileManager.default.createDirectory(at: f, withIntermediateDirectories: true)
+        let d = try #require(Demo(["INWATCH_DEMO": "a@x.example=http://127.0.0.1:1", "INWATCH_DEMO_FOLDER": f.path]))
+        let m = try Mail(folder: f, keys: d, testServers: d.servers)
+        Self.waiting = m
+        let a = try m.core.addAccount(provider: "google", address: "a@x.example")
+        func written() throws -> Writing {
+            let who = Address(name: "", address: "a@x.example")
+            let new = Draft(from: who, to: [who], cc: [], bcc: [], subject: "Files", text: "", html: "", inReplyTo: nil, references: [], thread: nil)
+            return try #require(m.writing(try m.core.newDraft(account: a, draft: new)))
+        }
+        func state(_ w: Writing) throws -> Sending? { try m.core.outgoing(id: w.id)?.state }
+        for closes in [false, true] {
+            let w = try written()
+            m.arrivals.add(to: w.id) {
+                try? await Task.sleep(for: .milliseconds(200))
+                return (try? m.core.addFile(draft: w.id, name: "slow.txt", mime: "text/plain", contentId: nil, data: Data("a".utf8))) != nil
+            }
+            // One that is there at once does not end the wait.
+            m.arrivals.add(to: w.id) { true }
+            async let sent = w.send()
+            if closes { await Task.yield(); await w.close() }
+            #expect(await sent)
+            #expect(try state(w) == .queued && m.core.draftFiles(draft: w.id).count == 1 && m.arrivals.isEmpty)
+        }
+        let w = try written()
+        w.attach([f.appending(path: "missing.txt")])
+        #expect(w.adding)
+        #expect(await !w.send())
+        #expect(try state(w) == .draft && w.problem?.contains("was not sent") == true && m.arrivals.isEmpty)
+        // The person knows now, and can send it as it is.
+        #expect(await w.send())
+        #expect(try state(w) == .queued)
+    }
+    private static var waiting: Mail?
     @Test func registrationsBuiltIntoTheApp() throws {
         let f = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: f) }
