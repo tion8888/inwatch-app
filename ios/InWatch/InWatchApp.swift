@@ -118,7 +118,7 @@ final class Away {
         await mail.settled()
         // About as long as iOS allows, with time to spare for closing.
         let end = Moment.now + 20_000
-        while !mail.arrivals.isEmpty, .now < end, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(200)) }
+        while mail.addsFiles, .now < end, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(200)) }
         func going() -> [Outgoing] {
             mail.readOutgoing()
             return mail.outgoing.filter { o in
@@ -126,7 +126,7 @@ final class Away {
             }
         }
         // A long undo time would end after iOS has stopped the app.
-        for o in going() where o.state == .queued && (o.sendAt ?? 0) > .now + 8_000 { _ = try? mail.core.reschedule(id: o.id, at: .now + 8_000) }
+        for o in going() where mail.mayHurry(o) && (o.sendAt ?? 0) > .now + 8_000 { _ = try? mail.core.reschedule(id: o.id, at: .now + 8_000) }
         while !going().isEmpty, .now < end, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(200)) }
     }
 

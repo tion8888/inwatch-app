@@ -106,8 +106,8 @@ final class Delegate: NSObject, NSApplicationDelegate {
                 return a.runModal() == .alertFirstButtonReturn
             }
             let patience = Date.now.addingTimeInterval(8)
-            while !mail.arrivals.isEmpty, Date.now < patience { try? await Task.sleep(for: .milliseconds(100)) }
-            if !mail.arrivals.isEmpty, stays("Files are still being added to a message", "If you quit now, they will be missing in the draft.") {
+            while mail.addsFiles, Date.now < patience { try? await Task.sleep(for: .milliseconds(100)) }
+            if mail.addsFiles, stays("Files are still being added to a message", "If you quit now, they will be missing in the draft.") {
                 return NSApp.reply(toApplicationShouldTerminate: false)
             }
             let soon = Moment.now + 60_000
@@ -117,7 +117,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
                     [.queued, .submitting].contains(o.state) && (o.sendAt ?? 0) < soon && mail.accounts.first { $0.id == o.account }?.sendProblem == nil
                 }
             }
-            for o in leaving() where o.state == .queued { _ = try? mail.core.reschedule(id: o.id, at: .now) }
+            for o in leaving() where mail.mayHurry(o) { _ = try? mail.core.reschedule(id: o.id, at: .now) }
             let end = Date.now.addingTimeInterval(8)
             while !leaving().isEmpty, Date.now < end { try? await Task.sleep(for: .milliseconds(100)) }
             // Also those that cannot go out now, for example without a network.
@@ -270,6 +270,6 @@ extension Mail {
         var c = URLComponents(string: "https://mail.google.com/mail/u/")!
         c.queryItems = [URLQueryItem(name: "authuser", value: a.address)]
         c.fragment = "all/\(id)"
-        if let u = c.url { NSWorkspace.shared.open(u) }
+        if let u = c.url { Links.open(u) }
     }
 }

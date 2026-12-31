@@ -62,7 +62,9 @@ import Testing
     }
     @Test func aClickedWordIsReported() async throws {
         let p = try await page("<p>One two three</p><p><a href='https://a.example'>Link</a></p>")
-        var at: [Int] = []
+        var at: [Int] = [], opened: [String] = []
+        Links.takes = { opened.append($0.absoluteString) }
+        defer { Links.takes = nil }
         p.onEvent = { kind, b in if kind == "aloud" { at.append((b["at"] as? NSNumber)?.intValue ?? -1) } }
         let click = "const r = new Range(), n = document.querySelector(q).firstChild; r.setStart(n, i); r.setEnd(n, i + 1); const b = r.getBoundingClientRect(); n.parentElement.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, clientX: b.x + 2, clientY: b.y + 5})); return null"
         await p.run(click, ["q": "p", "i": 5])
@@ -72,5 +74,7 @@ import Testing
         try await Task.sleep(for: .milliseconds(200))
         // Only while reading, and never on a link.
         #expect(at == [5])
+        // The link opens, but not in the browser of whoever runs the tests.
+        #expect(opened == ["https://a.example/"])
     }
 }

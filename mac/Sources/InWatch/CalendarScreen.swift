@@ -268,7 +268,7 @@ private struct Pick: ViewModifier {
             .simultaneousGesture(TapGesture().onEnded { plan.choose(event) })
             .contextMenu {
                 if event.canEdit { Button("Edit…") { plan.choose(event); plan.edit(event) }; Button("Delete…") { plan.delete(event) } }
-                if let u = event.joinUrl.flatMap(URL.init), u.scheme == "https" { Button("Join") { NSWorkspace.shared.open(u) } }
+                if let u = event.joinUrl.flatMap(URL.init), u.scheme == "https" { Button("Join") { Links.open(u) } }
             }
             .accessibilityElement(children: .ignore).accessibilityLabel(event.spoken(account)).accessibilityAddTraits(.isButton).accessibilityAction { plan.choose(event) }
     }
@@ -358,7 +358,7 @@ private struct EventDetails: View {
                 if e.repeats { Label(plan.repeats(e), systemImage: "repeat").font(.system(size: 12)).foregroundStyle(Color.ink2) }
             }
             if let u = e.joinUrl.flatMap(URL.init), u.scheme == "https" {
-                Button { NSWorkspace.shared.open(u) } label: { Label("Join \(e.joinService ?? "Meeting")", systemImage: "video").frame(maxWidth: .infinity) }.buttonStyle(MainButton()).help(u.absoluteString)
+                Button { Links.open(u) } label: { Label("Join \(e.joinService ?? "Meeting")", systemImage: "video").frame(maxWidth: .infinity) }.buttonStyle(MainButton()).help(u.absoluteString)
             }
             if !e.fields.place.isEmpty, e.fields.place != e.joinUrl { Label(e.fields.place, systemImage: "mappin.and.ellipse").textSelection(.enabled) }
             if e.conflict { clashes(e) }
@@ -370,7 +370,7 @@ private struct EventDetails: View {
             HStack {
                 if e.canEdit { Button("Edit…") { plan.edit(e) }; Button("Delete…") { plan.delete(e) } }
                 if let u = URL(string: e.webLink), u.scheme == "https" {
-                    Button(mail.service(of: e.account) == .google ? "Open in Google" : mail.service(of: e.account) == .microsoft ? "Open in Outlook" : "Open in Browser", systemImage: "arrow.up.forward.square") { NSWorkspace.shared.open(u) }.labelStyle(.iconOnly).help(mail.service(of: e.account) == .google ? "Open in Google Calendar" : mail.service(of: e.account) == .microsoft ? "Open in Outlook on the web" : "Open in the browser")
+                    Button(mail.service(of: e.account) == .google ? "Open in Google" : mail.service(of: e.account) == .microsoft ? "Open in Outlook" : "Open in Browser", systemImage: "arrow.up.forward.square") { Links.open(u) }.labelStyle(.iconOnly).help(mail.service(of: e.account) == .google ? "Open in Google Calendar" : mail.service(of: e.account) == .microsoft ? "Open in Outlook on the web" : "Open in the browser")
                 }
             }
         }

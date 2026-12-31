@@ -59,8 +59,15 @@ enum Links {
         top?.present(a, animated: true)
         #endif
     }
+    #if os(macOS)
+    /// Gets addresses in place of the browser, so that a script or a test can look at them.
+    static var takes: ((URL) -> Void)?
+    #endif
     static func open(_ u: URL) {
         #if os(macOS)
+        if let takes { return takes(u) }
+        // Only tests run this outside of an app. They must never reach the browser of whoever runs them.
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
         NSWorkspace.shared.open(u)
         #else
         // A phone would ask which app to write with, and this is one.

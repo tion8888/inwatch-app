@@ -9,28 +9,23 @@ import UniformTypeIdentifiers
 
 /// Files on their way into messages being written, by message. Sending waits for them.
 @Observable final class Arrivals {
-    private var open: [Int64: Task<Bool, Never>] = [:]
-    /// Messages that go out as soon as their files are there, even if their window is closed by then.
-    var leaving: Set<Int64> = []
-    var isEmpty: Bool { open.isEmpty && leaving.isEmpty }
+    private var open: [Int64: Task<Void, Never>] = [:]
+    /// How many times something could not be added.
+    @ObservationIgnored private(set) var failures: [Int64: Int] = [:]
+    var isEmpty: Bool { open.isEmpty }
     func waits(_ id: Int64) -> Bool { open[id] != nil }
     /// `work` says whether every file was added.
     func add(to id: Int64, _ work: @escaping @MainActor () async -> Bool) {
-        let before = open[id], new = Task { await work() }
-        let all = Task { let b = await before?.value ?? true; return await new.value && b }
+        let before = open[id], new = Task { if await !work() { failures[id, default: 0] += 1 } }
+        let all = Task { await before?.value; await new.value }
         open[id] = all
         Task { await over(id, all) }
     }
-    /// Returns when every file is there. False if one could not be added.
-    func done(_ id: Int64) async -> Bool {
-        var worked = true
-        while let t = open[id] { worked = await over(id, t) && worked }
-        return worked
-    }
-    @discardableResult private func over(_ id: Int64, _ t: Task<Bool, Never>) async -> Bool {
-        let r = await t.value
+    /// Returns when nothing is on its way any more.
+    func done(_ id: Int64) async { while let t = open[id] { await over(id, t) } }
+    private func over(_ id: Int64, _ t: Task<Void, Never>) async {
+        await t.value
         if open[id] == t { open[id] = nil }
-        return r
     }
 }
 
@@ -53,6 +48,12 @@ import UniformTypeIdentifiers
     /// The person's words without the signature and the quoted message.
     @ObservationIgnored private var own: String?
     @ObservationIgnored private var saving: Task<Void, Never>?
+    /// Goes up with each attempt to send, and when the person changes something while it waits for files.
+    @ObservationIgnored private var turn = 0
+    @ObservationIgnored private var waiting = false
+    @ObservationIgnored private var halted = false
+    /// Its window was closed while it was being sent.
+    @ObservationIgnored var closed = false
 
     init(_ o: Outgoing, mail: Mail) {
         (id, account, draft, self.mail) = (o.id, o.account, o.draft, mail)
@@ -92,7 +93,11 @@ import UniformTypeIdentifiers
 
     func touched() {
         saved = false
-        problem = nil
+        if waiting {
+            (waiting, sending, halted) = (false, false, true)
+            turn += 1
+        }
+        problem = halted ? "You changed this message while files were being added, so it was not sent. Press Send when it is ready." : nil
         saving?.cancel()
         saving = Task {
             try? await Task.sleep(for: .milliseconds(400))
@@ -126,6 +131,8 @@ import UniformTypeIdentifiers
     }
     @discardableResult func save() async -> Bool {
         await readPage()
+        // It is written in another window now, and what is here is older.
+        if let w = mail.writings[id], w !== self { return false }
         let (core, id, d) = (mail.core, id, draft)
         do {
             let kept = try await away { try core.saveDraft(id: id, draft: d) }
@@ -160,11 +167,18 @@ import UniformTypeIdentifiers
                             throw VaultError("“\(u.lastPathComponent)” was not added, because the message is no longer a draft.")
                         }
                     }
-                } catch { problem = error.words; all = false }
+                } catch { tell(error.words); all = false }
+                // Its window may have been closed and opened again.
+                (mail.writings[id] ?? self).readFiles()
             }
-            readFiles()
             return all
         }
+    }
+    /// Says what went wrong with a file where the person sees it.
+    func tell(_ words: String) {
+        (mail.writings[id] ?? self).problem = words
+        // Nothing is wrong if the message was thrown away.
+        if mail.writings[id] == nil, (try? mail.core.outgoing(id: id)) ?? nil != nil { mail.problem = words }
     }
     /// A signature's own pictures become files of this message.
     private func holding(_ html: String) -> String {
@@ -193,41 +207,51 @@ import UniformTypeIdentifiers
 
     // MARK: Finishing
 
-    /// Sends after the undo time, or at a chosen moment. Returns whether it is on its way.
+    /// Sends after the undo time, or at a chosen moment. Returns whether it is on its way. Files that are still being added
+    /// come first, also when the window is closed meanwhile. A change by the person ends the wait, and nothing is sent.
     func send(at later: Moment? = nil) async -> Bool {
         guard !sending else { return false }
-        sending = true
-        mail.arrivals.leaving.insert(id)
-        defer { sending = false; mail.arrivals.leaving.remove(id) }
+        (sending, halted) = (true, false)
+        turn += 1
+        let mine = turn, failed = mail.arrivals.failures[id]
+        defer { if turn == mine { (sending, waiting) = (false, false) } }
         saving?.cancel()
         // An address still being typed counts too.
         Keyboard.leave()
+        guard await save() else { return stay(nil) }
         // More can be added while the text is saved.
         repeat {
-            guard await mail.arrivals.done(id) else {
-                let words = [problem, "Not every file could be added, so this message was not sent."].compactMap(\.self).joined(separator: " ")
-                problem = words
-                // Its window may be closed by now. Nothing is wrong if it was thrown away.
-                if mail.writings[id] !== self, (try? mail.core.outgoing(id: id)) ?? nil != nil { mail.problem = words }
-                return false
+            if adding {
+                waiting = true
+                await mail.arrivals.done(id)
+                guard turn == mine else { return false }
+                waiting = false
             }
             readFiles()
             await readPage()
             dropLostPictures()
-            guard await save() else { return false }
+            guard await save() else { return stay(nil) }
         } while adding
-        // It may have been opened in another window while it waited, and is written there now.
-        guard mail.writings[id] == nil || mail.writings[id] === self else { return false }
-        do {
-            try mail.core.send(id: id, at: later ?? .now + Moment(mail.undoSeconds) * 1000)
-        } catch {
-            problem = error.words
-            return false
+        guard mail.arrivals.failures[id] == failed else {
+            return stay([problem, "Not every file could be added, so this message was not sent."].compactMap(\.self).joined(separator: " "))
         }
+        let when = later ?? .now + Moment(mail.undoSeconds) * 1000
+        do { try mail.core.send(id: id, at: when) } catch { return stay(error.words) }
+        if later == nil { mail.undoTimes[id] = when }
         let names = (draft.to + draft.cc + draft.bcc).map(\.short)
         let who = names.count > 2 ? "\(names[0]) and \(names.count - 1) others" : names.joined(separator: " and ")
         mail.sent(id, to: who, at: later)
         return true
+    }
+    /// It is not sent. If its window is closed by now, the person has to hear of it elsewhere.
+    private func stay(_ why: String?) -> Bool {
+        if let why { problem = why }
+        guard closed, mail.writings[id] === self else { return false }
+        mail.writings[id] = nil
+        mail.inWindows.remove(id)
+        mail.readOutgoing()
+        mail.problem = problem ?? "A message was not sent. It is in your drafts."
+        return false
     }
     /// Pictures deleted from the text do not travel along.
     private func dropLostPictures() {
@@ -242,9 +266,14 @@ import UniformTypeIdentifiers
     func close() async {
         saving?.cancel()
         guard mail.writings[id] === self else { return }
+        closed = sending
         await save()
-        mail.writings[id] = nil
+        guard mail.writings[id] === self else { return }
         mail.inWindows.remove(id)
+        // It goes out from here. Opened again, it is still this one.
+        closed = sending
+        if sending { return mail.readOutgoing() }
+        mail.writings[id] = nil
         if untouched, !adding { mail.attempt { try mail.core.discard(id: id) } }
         mail.readOutgoing()
     }

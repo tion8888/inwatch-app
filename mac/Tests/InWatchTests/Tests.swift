@@ -276,27 +276,84 @@ private func outgoing(_ s: Sending, at: Moment? = nil, takingBack: Bool = false,
             return try #require(m.writing(try m.core.newDraft(account: a, draft: new)))
         }
         func state(_ w: Writing) throws -> Sending? { try m.core.outgoing(id: w.id)?.state }
-        for closes in [false, true] {
-            let w = try written()
+        func slow(_ w: Writing) {
             m.arrivals.add(to: w.id) {
-                try? await Task.sleep(for: .milliseconds(200))
+                try? await Task.sleep(for: .milliseconds(300))
                 return (try? m.core.addFile(draft: w.id, name: "slow.txt", mime: "text/plain", contentId: nil, data: Data("a".utf8))) != nil
             }
+        }
+        func soon() async { try? await Task.sleep(for: .milliseconds(100)) }
+        for closes in [false, true] {
+            let w = try written()
+            slow(w)
             // One that is there at once does not end the wait.
             m.arrivals.add(to: w.id) { true }
             async let sent = w.send()
-            if closes { await Task.yield(); await w.close() }
+            await soon()
+            #expect(m.addsFiles)
+            if closes { await w.close() }
             #expect(await sent)
-            #expect(try state(w) == .queued && m.core.draftFiles(draft: w.id).count == 1 && m.arrivals.isEmpty)
+            #expect(try state(w) == .queued && m.core.draftFiles(draft: w.id).count == 1 && m.writings[w.id] == nil && !m.addsFiles)
         }
+        // Closed, opened again and changed: it stays with the new recipient, whether or not it is closed once more.
+        for closes in [false, true] {
+            let w = try written()
+            slow(w)
+            async let sent = w.send()
+            await soon()
+            await w.close()
+            let again = try #require(m.writing(w.id))
+            again.to = [Address(name: "", address: "right@x.example")]
+            if closes { await again.close() } else { #expect(!again.sending && again.problem?.contains("not sent") == true) }
+            #expect(await !sent)
+            let o = try #require(try m.core.outgoing(id: w.id))
+            #expect(o.state == .draft && (!closes || o.draft.to.map(\.address) == ["right@x.example"]))
+            if closes { continue }
+            #expect(await again.send())
+            #expect(try m.core.outgoing(id: w.id)?.draft.to.map(\.address) == ["right@x.example"] && state(w) == .queued)
+        }
+        // A file that arrives after its window was opened again shows in the new one.
+        let file = f.appending(path: "file.txt")
+        try Data("a".utf8).write(to: file)
+        let first = try written()
+        m.arrivals.add(to: first.id) { await soon(); first.attach([file]); return true }
+        await first.close()
+        let second = try #require(m.writing(first.id))
+        #expect(second !== first && second.adding && second.attached.isEmpty)
+        await m.arrivals.done(first.id)
+        #expect(second.attached.map(\.name) == ["file.txt"] && !second.adding)
+        await second.close()
+
         let w = try written()
         w.attach([f.appending(path: "missing.txt")])
         #expect(w.adding)
         #expect(await !w.send())
-        #expect(try state(w) == .draft && w.problem?.contains("was not sent") == true && m.arrivals.isEmpty)
+        #expect(try state(w) == .draft && w.problem?.contains("was not sent") == true && !m.addsFiles)
         // The person knows now, and can send it as it is.
         #expect(await w.send())
         #expect(try state(w) == .queued)
+        // One that fails while the text is saved counts too.
+        let late = try written()
+        async let sent = late.send()
+        while !late.sending { await Task.yield() }
+        m.arrivals.add(to: late.id) { false }
+        #expect(await !sent)
+        #expect(try state(late) == .draft)
+        // Its window is closed, so the person hears of it in the main window.
+        m.problem = nil
+        let unseen = try written()
+        m.arrivals.add(to: unseen.id) { await soon(); await soon(); return false }
+        async let lost = unseen.send()
+        await soon()
+        await unseen.close()
+        #expect(await !lost)
+        #expect(m.problem?.contains("not sent") == true && m.writings[unseen.id] == nil)
+
+        // Only the time for Undo may be cut short.
+        #expect(m.mayHurry(try #require(try m.core.outgoing(id: w.id))))
+        let planned = try written()
+        #expect(await planned.send(at: .now + 45_000))
+        #expect(!m.mayHurry(try #require(try m.core.outgoing(id: planned.id))))
     }
     private static var waiting: Mail?
     @Test func registrationsBuiltIntoTheApp() throws {

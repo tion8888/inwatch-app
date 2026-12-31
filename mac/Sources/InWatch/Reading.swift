@@ -73,7 +73,8 @@ struct ReadingPane: View {
     private func pop(_ w: Writing) {
         Task {
             await w.save()
-            mail.writings[w.id] = nil
+            // One that is being sent stays the same, so that only one of them can send.
+            if !w.sending { mail.writings[w.id] = nil }
             mail.showWindow(w.id)
         }
     }

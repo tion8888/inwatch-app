@@ -297,5 +297,5 @@ struct AddAccount: View {
         (name, color, standard) = (mail.look(id).name, mail.look(id).color, first)
         step = .name(id)
     }
-    private func open(_ s: BrowserSignIn) { if let u = URL(string: s.url()) { DemoControl.takes?(u) ?? { _ = NSWorkspace.shared.open(u) }() } }
+    private func open(_ s: BrowserSignIn) { if let u = URL(string: s.url()) { Links.open(u) } }
 }

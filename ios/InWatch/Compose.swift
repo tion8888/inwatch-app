@@ -152,7 +152,7 @@ private struct Composer: View {
                     let u = folder.appending(path: "Photo \(i + 1).\(kind?.preferredFilenameExtension ?? "jpg")")
                     try d.write(to: u, options: .completeFileProtection)
                     writing.attach([u])
-                } catch { writing.problem = error.words; all = false }
+                } catch { writing.tell(error.words); all = false }
             }
             return all
         }

@@ -15,8 +15,6 @@ final class DemoControl {
     private let folder: URL
     private let mail: Mail
     private var read = 0
-    /// Keeps sign-in pages from the browser, so that a script can answer them.
-    static var takes: ((URL) -> Void)?
     private var page: URL?
     private var said = ""
 
@@ -218,7 +216,7 @@ final class DemoControl {
             return "\(p.title): \(only.map { "\($0.title) \(p.when($0, p.zone)) \($0.saved == .yes ? "" : "\($0.saved)")\($0.waiting ? " waiting" : "")\($0.conflict ? " conflict" : "")" }.joined(separator: "; ")) | open \(p.opened?.title ?? "-") | draft \(p.draft?.title ?? "-") | question \(q) | unsaved \(p.unsaved.map { "\($0.what) \($0.reason ?? "")" }) | invitations \(p.invitations.count) | problem \(mail.problem ?? "-") arriving \(p.arriving)"
         case "answer":
             // "answer" alone keeps the next sign-in page here. "answer code=code-1" is what its page would send back.
-            if rest.isEmpty { Self.takes = { [weak self] in self?.page = $0 }; return "ready" }
+            if rest.isEmpty { Links.takes = { [weak self] in self?.page = $0 }; return "ready" }
             guard let page, let q = URLComponents(url: page, resolvingAgainstBaseURL: false)?.queryItems, let to = q.first(where: { $0.name == "redirect_uri" })?.value,
                   let state = q.first(where: { $0.name == "state" })?.value, let u = URL(string: "\(to)?state=\(state)&\(rest)") else { return "no page" }
             guard let (d, _) = try? await URLSession.shared.data(from: u) else { return "no answer" }

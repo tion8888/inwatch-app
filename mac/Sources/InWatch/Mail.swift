@@ -136,6 +136,11 @@ struct AlreadyOpen: LocalizedError {
     var inWindows: Set<Int64> = []
     var writings: [Int64: Writing] = [:]
     let arrivals = Arrivals()
+    var addsFiles: Bool { !arrivals.isEmpty || writings.values.contains(where: \.sending) }
+    /// When the time for Undo ends, by message.
+    @ObservationIgnored var undoTimes: [Int64: Moment] = [:]
+    /// Whether it may leave earlier because the app is about to stop. A time that the person chose is kept.
+    func mayHurry(_ o: Outgoing) -> Bool { o.state == .queued && o.sendAt != nil && undoTimes[o.id] == o.sendAt }
     var openWindow: ((String, Int64?) -> Void)?
     var movePicker = false
     var finding = false
@@ -761,7 +766,7 @@ struct AlreadyOpen: LocalizedError {
     func readOutgoing() { if let l = attempt({ try core.outbox() }), l != outgoing { outgoing = l } }
 
     func writing(_ id: Int64) -> Writing? {
-        if let w = writings[id] { return w }
+        if let w = writings[id] { w.closed = false; return w }
         guard let o = attempt({ try core.outgoing(id: id) }) ?? nil, o.state == .draft else { return nil }
         let w = Writing(o, mail: self)
         writings[id] = w
