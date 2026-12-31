@@ -325,6 +325,9 @@ enum Shades {
 
     /// Runs before the message is there, so that a white one is not seen for a moment in a dark window.
     static let before = "if (matchMedia('(prefers-color-scheme: dark)').matches) { globalThis.curtain = new CSSStyleSheet(); curtain.replaceSync('body{visibility:hidden!important}'); document.adoptedStyleSheets = [curtain]; }"
+    /// Before a page is there, its text is empty, and that must not replace what was written. The part above runs once it is
+    /// there. It can be null, so only its name counts.
+    static let onlyIfThere = "if (!('shades' in globalThis) || document.readyState === 'loading') return null;"
     /// The text being written, as it is saved and sent.
     static let html = "(globalThis.shades?.html() ?? document.body.innerHTML)"
 }

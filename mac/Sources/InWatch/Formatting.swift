@@ -154,7 +154,7 @@ struct SignatureEditor: View {
         saving = Task {
             try? await Task.sleep(for: after)
             if Task.isCancelled { return }
-            guard let html = await page?.run("return {html: document.body.innerText.trim() || document.querySelector('img') ? \(Shades.html) : ''}")?["html"], !Task.isCancelled else { return }
+            guard let html = await page?.run(Shades.onlyIfThere + "return {html: document.body.innerText.trim() || document.querySelector('img') ? \(Shades.html) : ''}")?["html"], !Task.isCancelled else { return }
             store(html)
             saved = true
         }

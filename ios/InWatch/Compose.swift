@@ -141,6 +141,7 @@ private struct Composer: View {
         .labelStyle(.iconOnly).font(.body).tint(Color.ink).padding(.horizontal, 8).background(Color(nsColor: Theme.reading)).overlay(alignment: .top) { Divider() }
     }
     private func attach(_ l: [PhotosPickerItem]) {
+        writing.halt()
         mail.arrivals.add(to: writing.id) {
             var all = true
             for (i, p) in l.enumerated() {
@@ -151,7 +152,7 @@ private struct Composer: View {
                     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                     let u = folder.appending(path: "Photo \(i + 1).\(kind?.preferredFilenameExtension ?? "jpg")")
                     try d.write(to: u, options: .completeFileProtection)
-                    writing.attach([u])
+                    writing.attach([u], chosen: false)
                 } catch { writing.tell(error.words); all = false }
             }
             return all
@@ -211,10 +212,8 @@ struct Editor: UIViewRepresentable {
             default: break
             }
         }
-        writing.page = v
         v.accessibilityLabel = "Message text"
-        // Only at the start: from then on the page is where the text lives.
-        v.show(Pages.editing(writing.draft.html ?? Pages.empty, inline: false, web: writing.mail.senders.flatMap { Embedded.onWeb($0.signature) })) { await writing.picture($0) }
+        writing.show(on: v, inline: false)
         return v
     }
     func updateUIView(_: PageView, context: Context) {}

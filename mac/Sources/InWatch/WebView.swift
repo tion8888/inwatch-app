@@ -95,6 +95,8 @@ final class PageView: WKWebView, WKNavigationDelegate, WKUIDelegate {
     /// As tall as its content, and scrolled by the pane around it.
     var growing = true
     private(set) var shown: String?
+    /// What to show if macOS or iOS ends the page's process. A text being written is not what it was at the start any more.
+    var again: (() -> String)?
     /// Whether what is shown has loaded.
     private(set) var ready = false
     private let pictures = Pictures()
@@ -239,7 +241,8 @@ final class PageView: WKWebView, WKNavigationDelegate, WKUIDelegate {
     #endif
     func webView(_ v: WKWebView, didFinish _: WKNavigation!) { ready = !v.isLoading; if ready { onLoaded?() } }
     func webViewWebContentProcessDidTerminate(_: WKWebView) {
-        guard let s = shown else { return }
+        guard let s = again?() ?? shown else { return }
+        shown = s
         loadHTMLString(s, baseURL: nil)
     }
 

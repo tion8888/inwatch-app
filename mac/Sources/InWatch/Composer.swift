@@ -28,10 +28,8 @@ struct Editor: NSViewRepresentable {
             default: break
             }
         }
-        writing.page = v
         v.setAccessibilityLabel("Message text")
-        // Only at the start: from then on the page is where the text lives.
-        v.show(Pages.editing(writing.draft.html ?? Pages.empty, inline: inline, web: writing.mail.senders.flatMap { Embedded.onWeb($0.signature) })) { await writing.picture($0) }
+        writing.show(on: v, inline: inline)
         return v
     }
     func updateNSView(_ v: PageView, context: Context) {

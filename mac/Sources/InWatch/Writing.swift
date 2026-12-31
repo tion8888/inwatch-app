@@ -48,9 +48,10 @@ import UniformTypeIdentifiers
     /// The person's words without the signature and the quoted message.
     @ObservationIgnored private var own: String?
     @ObservationIgnored private var saving: Task<Void, Never>?
-    /// Goes up with each attempt to send, and when the person changes something while it waits for files.
+    /// Goes up with each attempt to send, and when the person changes something before it is on its way.
     @ObservationIgnored private var turn = 0
-    @ObservationIgnored private var waiting = false
+    /// What was typed before Send was pressed is in the draft. Whatever changes from now on is new.
+    @ObservationIgnored private var settled = false
     @ObservationIgnored private var halted = false
     /// Its window was closed while it was being sent.
     @ObservationIgnored var closed = false
@@ -72,6 +73,7 @@ import UniformTypeIdentifiers
     var sender: Sender? { mail.senders.first { $0.account == account && $0.address.caseInsensitiveCompare(draft.from.address) == .orderedSame } }
 
     func setFrom(_ s: Sender) {
+        halt()
         if s.account != account {
             guard mail.attempt({ try mail.core.moveDraft(id: id, account: s.account) }) == true else { return }
             account = s.account
@@ -93,20 +95,28 @@ import UniformTypeIdentifiers
 
     func touched() {
         saved = false
-        if waiting {
-            (waiting, sending, halted) = (false, false, true)
-            turn += 1
-        }
-        problem = halted ? "You changed this message while files were being added, so it was not sent. Press Send when it is ready." : nil
+        problem = halted ? Self.changed : nil
+        if settled { halt() }
         saving?.cancel()
         saving = Task {
             try? await Task.sleep(for: .milliseconds(400))
             if !Task.isCancelled { await save() }
         }
     }
+    private static let changed = "You changed this message while it was being sent, so it was not sent. Press Send when it is ready."
+    /// The person changes something after pressing Send, so what they agreed to send is not what is here now.
+    func halt() {
+        guard sending else { return }
+        (sending, settled, halted) = (false, false, true)
+        turn += 1
+        problem = Self.changed
+    }
     /// Takes the text from the page. Folded parts have no text while hidden, so they are shown for a moment.
-    private func readPage() async {
-        let js = """
+    /// False if there is a page, but its text is not there yet. Then the draft keeps what it has.
+    @discardableResult private func readPage() async -> Bool {
+        guard let page else { return true }
+        let js = Shades.onlyIfThere + """
+
         const h = document.documentElement, folded = h.classList.contains('folded');
         h.classList.remove('folded');
         const own = document.body.cloneNode(true);
@@ -115,10 +125,18 @@ import UniformTypeIdentifiers
         if (folded) h.classList.add('folded');
         return r;
         """
-        guard let r = await page?.run(js), let html = r["html"], let text = r["text"] else { return }
+        guard let r = await page.run(js), let html = r["html"], let text = r["text"] else { return false }
         own = r["own"] ?? ""
         draft.html = html
         draft.text = text
+        return true
+    }
+    /// Shows the text in a page to write in. From then on the page is where the text lives.
+    func show(on v: PageView, inline: Bool) {
+        page = v
+        let html = { [self] in Pages.editing(draft.html ?? Pages.empty, inline: inline, web: mail.senders.flatMap { Embedded.onWeb($0.signature) }) }
+        v.again = html
+        v.show(html()) { [self] in await picture($0) }
     }
     /// Whether the person's own words speak of an attachment that is not there.
     func forgotFile() async -> Bool {
@@ -151,7 +169,9 @@ import UniformTypeIdentifiers
     var attached: [DraftFile] { files.filter { $0.contentId == nil } }
     var adding: Bool { mail.arrivals.waits(id) }
 
-    func attach(_ urls: [URL]) {
+    /// `chosen` is false for files that the person chose earlier and that took a while to get here.
+    func attach(_ urls: [URL], chosen: Bool = true) {
+        if chosen { halt() }
         let (core, id) = (mail.core, id)
         mail.arrivals.add(to: id) { [self] in
             var all = true
@@ -189,6 +209,7 @@ import UniformTypeIdentifiers
     }
     /// A pasted picture goes where the cursor is.
     func insertPicture(_ data: Data, mime: String) {
+        halt()
         let name = "\(UUID().uuidString.lowercased())@inwatch"
         let ending = UTType(mimeType: mime)?.preferredFilenameExtension ?? "png"
         guard mail.attempt({ try mail.core.addFile(draft: id, name: "picture.\(ending)", mime: mime, contentId: name, data: data) }) != nil else { return }
@@ -196,6 +217,10 @@ import UniformTypeIdentifiers
         Task { await page?.run("document.execCommand('insertHTML', false, '<img src=\"cid:' + name + '\">')", ["name": name]) }
     }
     func remove(_ f: DraftFile) {
+        halt()
+        drop(f)
+    }
+    private func drop(_ f: DraftFile) {
         mail.attempt { try mail.core.removeFile(file: f.id) }
         readFiles()
     }
@@ -208,29 +233,38 @@ import UniformTypeIdentifiers
     // MARK: Finishing
 
     /// Sends after the undo time, or at a chosen moment. Returns whether it is on its way. Files that are still being added
-    /// come first, also when the window is closed meanwhile. A change by the person ends the wait, and nothing is sent.
+    /// come first, also when the window is closed meanwhile. If the person changes something before it is on its way, it is not sent.
     func send(at later: Moment? = nil) async -> Bool {
         guard !sending else { return false }
         (sending, halted) = (true, false)
         turn += 1
         let mine = turn, failed = mail.arrivals.failures[id]
-        defer { if turn == mine { (sending, waiting) = (false, false) } }
+        defer { if turn == mine { (sending, settled) = (false, false) } }
         saving?.cancel()
         // An address still being typed counts too.
         Keyboard.leave()
-        guard await save() else { return stay(nil) }
-        // More can be added while the text is saved.
+        var kept = await save()
+        guard turn == mine else { return false }
+        guard kept else { return stay(nil) }
+        settled = true
+        // More can arrive while the text is saved.
         repeat {
-            if adding {
-                waiting = true
-                await mail.arrivals.done(id)
-                guard turn == mine else { return false }
-                waiting = false
-            }
+            await mail.arrivals.done(id)
+            guard turn == mine else { return false }
             readFiles()
-            await readPage()
+            // A page that was just opened needs a moment.
+            let end = Date.now.addingTimeInterval(10)
+            var read = await readPage()
+            while !read, turn == mine, Date.now < end {
+                try? await Task.sleep(for: .milliseconds(50))
+                read = await readPage()
+            }
+            guard turn == mine else { return false }
+            guard read else { return stay("The text of this message could not be read, so it was not sent. Please try again.") }
             dropLostPictures()
-            guard await save() else { return stay(nil) }
+            kept = await save()
+            guard turn == mine else { return false }
+            guard kept else { return stay(nil) }
         } while adding
         guard mail.arrivals.failures[id] == failed else {
             return stay([problem, "Not every file could be added, so this message was not sent."].compactMap(\.self).joined(separator: " "))
@@ -255,7 +289,7 @@ import UniformTypeIdentifiers
     }
     /// Pictures deleted from the text do not travel along.
     private func dropLostPictures() {
-        for f in files { if let c = f.contentId, draft.html?.contains("cid:\(c)") != true { remove(f) } }
+        for f in files { if let c = f.contentId, draft.html?.contains("cid:\(c)") != true { drop(f) } }
     }
     /// A message nobody wrote anything in is not worth keeping.
     var untouched: Bool {

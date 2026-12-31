@@ -312,9 +312,31 @@ private func outgoing(_ s: Sending, at: Moment? = nil, takingBack: Bool = false,
             #expect(await again.send())
             #expect(try m.core.outgoing(id: w.id)?.draft.to.map(\.address) == ["right@x.example"] && state(w) == .queued)
         }
-        // A file that arrives after its window was opened again shows in the new one.
+        // The last save is still under way, and what it saves is not what the person sees any more.
+        let edited = try written()
+        slow(edited)
+        async let old = edited.send()
+        await soon()
+        while edited.adding { await Task.yield() }
+        edited.to = [Address(name: "", address: "right@x.example")]
+        #expect(await !old)
+        #expect(await edited.save())
+        #expect(try m.core.outgoing(id: edited.id)?.draft.to.map(\.address) == ["right@x.example"] && state(edited) == .draft)
+        // A file that the person adds after pressing Send needs another Send. One chosen before that does not.
         let file = f.appending(path: "file.txt")
         try Data("a".utf8).write(to: file)
+        for chosen in [true, false] {
+            let w = try written()
+            slow(w)
+            async let sent = w.send()
+            await soon()
+            w.attach([file], chosen: chosen)
+            #expect(await sent == !chosen)
+            await m.arrivals.done(w.id)
+            #expect(try state(w) == (chosen ? .draft : .queued) && m.core.draftFiles(draft: w.id).count == 2)
+            if chosen { #expect(await w.send()) }
+        }
+        // A file that arrives after its window was opened again shows in the new one.
         let first = try written()
         m.arrivals.add(to: first.id) { await soon(); first.attach([file]); return true }
         await first.close()
@@ -355,6 +377,54 @@ private func outgoing(_ s: Sending, at: Moment? = nil, takingBack: Bool = false,
         #expect(await planned.send(at: .now + 45_000))
         #expect(!m.mayHurry(try #require(try m.core.outgoing(id: planned.id))))
     }
+    /// Until a page is there, WebKit says that its text is empty.
+    @Test func aPageThatIsNotThereYetTakesNoText() async throws {
+        _ = NSApplication.shared
+        let f = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: f) }
+        try FileManager.default.createDirectory(at: f, withIntermediateDirectories: true)
+        let d = try #require(Demo(["INWATCH_DEMO": "a@x.example=http://127.0.0.1:1", "INWATCH_DEMO_FOLDER": f.path]))
+        let m = try Mail(folder: f, keys: d, testServers: d.servers)
+        Self.reading = m
+        let a = try m.core.addAccount(provider: "google", address: "a@x.example"), who = Address(name: "", address: "a@x.example")
+        func opened() throws -> (Writing, PageView) {
+            let new = Draft(from: who, to: [who], cc: [], bcc: [], subject: "", text: "My words", html: "<div>My words</div>", inReplyTo: nil, references: [], thread: nil)
+            let w = try #require(m.writing(try m.core.newDraft(account: a, draft: new))), p = PageView(script: Editor.script)
+            p.frame = CGRect(x: 0, y: 0, width: 600, height: 400)
+            w.show(on: p, inline: false)
+            return (w, p)
+        }
+        func kept(_ w: Writing) throws -> Draft { try #require(try m.core.outgoing(id: w.id)).draft }
+        for ms in [0, 1, 2, 5, 10, 20, 40, 80] {
+            let (w, p) = try opened()
+            if ms > 0 { try await Task.sleep(for: .milliseconds(ms)) }
+            await w.close()
+            #expect(try kept(w).text.contains("My words") && kept(w).html?.contains("My words") == true, "closed after \(ms) ms")
+            withExtendedLifetime(p) {}
+        }
+        let (w, p) = try opened()
+        #expect(await w.send())
+        #expect(try kept(w).text.contains("My words") && kept(w).html?.contains("My words") == true)
+        withExtendedLifetime(p) {}
+
+        // What is typed is still taken, also without any mark that `shades` looks for, and it survives the end of the page's process.
+        let (typed, q) = try opened()
+        while !q.ready { try await Task.sleep(for: .milliseconds(10)) }
+        await q.run("document.body.innerHTML = '<div>New words</div>'")
+        #expect(await typed.save())
+        #expect(try kept(typed).text.contains("New words"))
+        q.webViewWebContentProcessDidTerminate(q)
+        while !q.ready || q.isLoading { try await Task.sleep(for: .milliseconds(10)) }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await typed.save())
+        #expect(try kept(typed).text.contains("New words") && !kept(typed).text.contains("My words"))
+        // A page without that mark
+        q.show("<!doctype html><body contenteditable>Plain words") { _ in nil }
+        while !q.ready { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(await typed.save())
+        #expect(try kept(typed).text.contains("Plain words"))
+    }
+    private static var reading: Mail?
     private static var waiting: Mail?
     @Test func registrationsBuiltIntoTheApp() throws {
         let f = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
