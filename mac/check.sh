@@ -10,6 +10,9 @@ app=${1:-mac/build/InWatch.app}
 # A pass of an older build says nothing about the code that is here now.
 newer=$([ $# != 0 ] || find mac/Sources mac/Support mac/Package.swift apple/ReadAloud/Sources crates Cargo.lock -type f -newer "$app/Contents/MacOS/InWatch" -not -path '*/tests/*' | head -1)
 [ -z "$newer" ] || { echo "$app is older than $newer. Run mac/build.sh first." >&2; exit 1; }
+# This name is only in an app that has a demo. An older app without one would open the person's own mail.
+has_demo() { grep -qa INWATCH_DEMO_EMPTY "$1/Contents/MacOS/InWatch"; }
+has_demo "$app" || { echo "$app was built without the demo. Run mac/build.sh first, without INWATCH_NO_DEMO." >&2; exit 1; }
 for p in 48301 48302 48303 48304 48305 48306 48307; do
     if nc -z 127.0.0.1 $p 2>/dev/null; then echo "Port $p is in use. Is another check running?" >&2; exit 1; fi
 done
@@ -28,7 +31,10 @@ copy() {
     codesign --force --options runtime --sign - "$work/$2.app" 2>/dev/null
 }
 copy "$app" new
-[ ! -d "$HOME/Applications/InWatch.app" ] || copy "$HOME/Applications/InWatch.app" installed
+if [ -d "$HOME/Applications/InWatch.app" ]; then
+    if has_demo "$HOME/Applications/InWatch.app"; then copy "$HOME/Applications/InWatch.app" installed
+    else echo "The installed InWatch has no demo, so mail made by it is not checked."; fi
+fi
 
 bin=target/release here=http://127.0.0.1
 serve() { "$@" >"$work/servers.log" 2>&1 & servers="$servers $!"; }

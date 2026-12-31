@@ -23,9 +23,26 @@ pub const KEY: [u8; 32] = [7; 32];
 pub const SLOW: u32 = if cfg!(windows) { 4 } else { 1 };
 pub const DEADLINE: Duration = Duration::from_millis(400 * SLOW as u64);
 
+/// Many servers and databases are open at once. macOS allows a program 256 files unless it asks for more.
+fn allow_many_files() {
+    #[cfg(unix)]
+    {
+        use rustix::process::{Resource, getrlimit, setrlimit};
+        // More than this is refused on a Mac, even where the limit is called unlimited.
+        const WANTED: u64 = 10_240;
+        let mut l = getrlimit(Resource::Nofile);
+        if l.current.is_some_and(|n| n < WANTED) {
+            l.current = Some(l.maximum.map_or(WANTED, |m| m.min(WANTED)));
+            // Where it is refused, a test that needs more says so itself.
+            let _ = setrlimit(Resource::Nofile, l);
+        }
+    }
+}
+
 pub struct Dir(pub PathBuf);
 impl Dir {
     pub fn new(name: &str) -> Self {
+        allow_many_files();
         let p = std::env::temp_dir().join(format!("inwatch-sync-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(&p).unwrap();
@@ -82,6 +99,7 @@ impl Kind {
         }
     }
     pub async fn start(self, messages: u64) -> Server {
+        allow_many_files();
         match self {
             Kind::Gmail => fake_gmail::start(messages).await,
             Kind::Microsoft => fake_gmail::start_graph(messages).await,

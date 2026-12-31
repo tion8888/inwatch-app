@@ -1,8 +1,8 @@
-# Milestone 1 results so far
+# Milestone 1 results
 
-Run on 23 December 2026 on the Mac Studio, first against a fake Gmail server with generated mail, then read-only on two real accounts. The code is in [`crates`](../crates).
+Run from 23 to 30 December 2026 on the Mac Studio, first against a fake Gmail server with generated mail, then read-only on two real accounts. The code is in [`crates`](../crates).
 
-**Status:** the read-only Gmail sync core is built and passes every sync requirement. Milestone 1 is not finished until it has matched real Gmail accounts for 7 days.
+**Status:** the read-only Gmail sync core is built and passes every sync requirement. It then matched two real Gmail accounts in every comparison that finished, over almost 7 days. Google ended both sign-ins 1 to 2 hours before the end.
 
 ## Sync requirements
 
@@ -99,14 +99,24 @@ The sending tests failed in 5 of 6 rounds before this, and passed in 6 of 6 afte
 
 A separate check lists both sides every 6 hours and compares every message's existence and labels.
 
-| When | Larger account | Smaller account |
+| | Larger account | Smaller account |
 |---|---|---|
-| 23 December, after 6 hours | 0 differences | 0 differences |
-| 23 December, after 12 hours | 0 differences | 0 differences |
+| Comparisons finished | 20 of 27 | 27 of 27 |
+| Differences found | 0 | 0 |
+| Last comparison | 30 December, 5:31 AM | 30 December, 5:31 AM |
+| Messages set aside | 0 | 0 |
+| Longest time since the last check for new mail, sampled every 10 minutes | 62 seconds, during the first download | 23 seconds |
+| Google ended the sign-in | 30 December, about 8:35 AM | 30 December, about 9:20 AM |
+
+Times are Eastern. The run was due to end at 10:18 AM on 30 December.
+
+- **The run ended slightly early.** Google ends sign-ins after 7 days while the registration is in "Testing", and these were made shortly before the run started. InWatch stopped checking, said that a new sign-in was needed, and kept the mail it had. So the run covers about 6 days and 22 hours for the larger account, and 6 days and 23 hours for the smaller one. Nothing was compared after 5:31 AM that day.
+- **Seven comparisons of the larger account did not finish**, four on 24 December and three on 26 December, because Google asked InWatch to slow down. Checks for new mail went on meanwhile. The next comparison that finished found 0 differences each time.
+- **The program was never restarted** during the run.
 
 ## Still open
 
-- The 7-day run on real accounts
+- A comparison that Google slows down is given up until the next one, 6 hours later. It could wait and carry on instead.
 - Whether bulk IMAP headers are worth adding, given the measured speed
 - Whether Gmail keeps our message ID and how sent drafts behave. Both need permission to send. See the [Milestone 2 results](milestone-2-results.md).
 - Search, which comes in Milestone 6

@@ -2,7 +2,7 @@
 
 Run on 23 December 2026 on Linux, against fake Google and Microsoft calendar servers. The code is in [`calendar`](../crates/inwatch-core/src/calendar/mod.rs), and the tests are in [`calendar.rs`](../crates/inwatch-core/tests/calendar.rs).
 
-**Status:** the shared core passes CAL-1 to CAL-5 on the fake servers, and reading matched three real accounts without a difference. The milestone is not finished: no change has been saved to a real calendar yet, and the calendar screens belong to the Mac app.
+**Status:** the shared core passes CAL-1 to CAL-5 on the fake servers, and reading matched three real accounts without a difference. Since 24 December, [saving to real Google and Microsoft 365 calendars](#saving-to-real-calendars) passes too. The calendar screens belong to the Mac app.
 
 ## Calendar requirements
 

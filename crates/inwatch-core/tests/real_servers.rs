@@ -29,13 +29,16 @@ use std::{
     collections::BTreeSet,
     io::{BufRead, BufReader, Read, Write},
     net::TcpStream,
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
 const ME: &str = "me@example.com";
 const PASSWORD: &str = "app-password";
-const SINK: &str = "/tmp/inwatch-real/sink";
+/// Where the servers put what was sent. scripts/real-servers.sh says what to set.
+fn sink() -> Option<PathBuf> {
+    std::env::var_os("INWATCH_REAL_SERVERS").map(|f| Path::new(&f).join("sink")).filter(|f| f.exists())
+}
 
 /// Another mail program, as simple as can be.
 struct Other(BufReader<TcpStream>);
@@ -141,9 +144,9 @@ fn settings(port: u16) -> Settings {
     Settings { address: ME.into(), imap: at(port), smtp: at(10025), ..Settings::default() }
 }
 fn there(what: &str) -> bool {
-    let is = Path::new(SINK).exists();
+    let is = sink().is_some();
     if !is {
-        println!("{what}: start scripts/real-servers.sh first");
+        println!("{what}: start scripts/real-servers.sh first and set what it prints");
     }
     is
 }
@@ -218,7 +221,7 @@ async fn mail(name: &str, port: u16) {
     assert_eq!(ids[..10], (200..211).filter(|n| n % 10 != 9).map(one).collect::<Vec<_>>());
 
     // Sending
-    let taken = || std::fs::read_dir(SINK).unwrap().count();
+    let taken = || std::fs::read_dir(sink().unwrap()).unwrap().count();
     let before = taken();
     let _o = Outbox::start(st.clone(), a, sender, outbox::Config { settle: Duration::from_millis(500), ..outbox::Config::default() });
     let mut sent = vec![];
@@ -237,7 +240,7 @@ async fn mail(name: &str, port: u16) {
     until("every message", SOON, || sent.iter().all(|i| st.outgoing(*i).unwrap().unwrap().state == State::Confirmed)).await;
     until("no drafts", SOON, || o.all(&FOLDERS[4..5]).is_empty()).await;
     assert_eq!((taken() - before, o.all(&FOLDERS[3..4]).len()), (10, 10));
-    for f in std::fs::read_dir(SINK).unwrap() {
+    for f in std::fs::read_dir(sink().unwrap()).unwrap() {
         let t = String::from_utf8_lossy(&std::fs::read(f.unwrap().path()).unwrap()).into_owned();
         assert!(t.starts_with("X-To: ") && t.matches("secret@").count() == 1, "hidden recipients stay hidden: {t}");
     }

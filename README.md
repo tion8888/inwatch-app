@@ -2,7 +2,7 @@
 
 # InWatch
 
-An email and calendar app for Mac and iPhone, with a layout like Outlook's. It is made for large mailboxes, so that syncing does not get stuck and no message is lost or sent twice.
+An email and calendar app for Mac and iPhone, with a layout like Outlook's. It is made for large mailboxes, with the goal that syncing never gets stuck and no message is lost or sent twice. When a mail service does not say whether it took a message, InWatch looks for it there. If that does not settle it, the message is marked as uncertain and you decide, because sending it again by itself could send it twice.
 
 It works with Google and Microsoft 365. Other IMAP, SMTP and CalDAV services, such as iCloud and Fastmail, pass the tests with real server programs, but no real iCloud or Fastmail account has been tried yet.
 
@@ -43,7 +43,7 @@ This builds the app and opens it with made-up mail from small servers on your ow
 ## Use it with your mail
 
 - **iCloud, Fastmail and others:** build the app with `./mac/build.sh`, add the account, and use an app password from your service.
-- **Google and Microsoft 365:** make your own registration there first. The [Mac guide](mac/README.md#use-it-with-gmail) says how. InWatch cannot bring one, because Google's terms forbid that for open source projects.
+- **Google and Microsoft 365:** make your own registration there first. The Mac guide says how, for [Google](mac/README.md#use-it-with-gmail) and [Microsoft](mac/README.md#use-it-with-microsoft-365). InWatch cannot bring one, because Google's terms forbid that for open source projects.
 - **iPhone:** see the [iPhone guide](ios/README.md).
 
 ## Where things are

@@ -83,17 +83,56 @@ private func outgoing(_ s: Sending, at: Moment? = nil, takingBack: Bool = false,
         #expect(Attachment.safe("") == "Attachment" && Attachment.safe("..") == "Attachment")
         #expect(Attachment.safe("report.pdf") == "report.pdf")
     }
+    private func there(_ u: URL) -> Bool { FileManager.default.fileExists(atPath: u.path(percentEncoded: false)) }
     /// A copy that another app changed may still be open there.
     @Test func copiesGoWhenInWatchQuits() throws {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "copies-\(UUID())")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let (same, edited) = (folder.appending(path: "same.txt"), folder.appending(path: "edited.txt"))
-        for u in [same, edited] { try Data("a".utf8).write(to: u); Copies.made(u) }
-        try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(60)], ofItemAtPath: edited.path(percentEncoded: false))
-        Copies.remove()
-        #expect(!FileManager.default.fileExists(atPath: same.path(percentEncoded: false)))
-        #expect(FileManager.default.fileExists(atPath: edited.path(percentEncoded: false)))
+        let root = FileManager.default.temporaryDirectory.appending(path: "copies \(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let s = try Copies.begin(in: root), d = Data("a".utf8)
+        let same = try Copies.write(d, called: "same.txt", in: "1", of: s), edited = try Copies.write(d, called: "edited.txt", in: "2", of: s)
+        #expect(try Copies.write(d, called: "same.txt", in: "1", of: s) == same)
+        try Data("mine".utf8).write(to: edited)
+        // Opening it again must not undo what the person wrote.
+        let again = try Copies.write(d, called: "edited.txt", in: "2", of: s)
+        #expect(try again != edited && Data(contentsOf: edited) == Data("mine".utf8) && Data(contentsOf: again) == d)
+        // Most apps save by putting a new file in place of the old one.
+        let replaced = try Copies.write(d, called: "replaced.txt", in: "3", of: s)
+        try d.write(to: replaced, options: .atomic)
+        Copies.end(s)
+        #expect(!there(same) && !there(again) && there(edited) && there(replaced) && !there(s.lockFile))
+    }
+    @Test func startingRemovesOnlyWhatACrashLeft() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "copies \(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let d = Data("a".utf8)
+        let open = try Copies.begin(in: root), used = try Copies.write(d, called: "used.txt", in: "1", of: open)
+        let crashed = try Copies.begin(in: root), left = try Copies.write(d, called: "left.txt", in: "1", of: crashed)
+        let edited = try Copies.write(d, called: "edited.txt", in: "2", of: crashed)
+        try Data("mine".utf8).write(to: edited)
+        let strange = crashed.folder.appending(path: "1/strange.txt"), beside = root.appending(path: "beside.txt")
+        for u in [strange, beside] { try d.write(to: u) }
+        close(crashed.lock)
+        for _ in 0..<2 { Copies.removeLeftovers(in: root) }
+        #expect(there(used) && !there(left) && there(edited) && there(strange) && there(beside) && !there(crashed.lockFile))
+        Copies.end(open)
+        #expect(!there(open.folder))
+    }
+    /// Otherwise a demo that cannot start would show the person's own mail.
+    @Test func aDemoThatCannotStartIsAnError() throws {
+        #expect(try Demo.asked([:]) == nil)
+        let server = "me@example.com=http://127.0.0.1:1"
+        for env in [
+            ["INWATCH_DEMO": server], ["INWATCH_DEMO_FOLDER": "/tmp/x"], ["INWATCH_DEMO_EMPTY": "1"],
+            ["INWATCH_DEMO": server, "INWATCH_DEMO_FOLDER": ""], ["INWATCH_DEMO": "", "INWATCH_DEMO_FOLDER": "/tmp/x"],
+            ["INWATCH_DEMO": server + " nonsense", "INWATCH_DEMO_FOLDER": "/tmp/x"],
+            ["INWATCH_DEMO": "me@example.com=https://example.com", "INWATCH_DEMO_FOLDER": "/tmp/x"],
+        ] { #expect(throws: VaultError.self) { try Demo.asked(env) } }
+        let good = ["INWATCH_DEMO": server, "INWATCH_DEMO_FOLDER": "/tmp/x"]
+        #if NO_DEMO
+        #expect(throws: VaultError.self) { try Demo.asked(good) }
+        #else
+        #expect(try Demo.asked(good) != nil)
+        #endif
     }
     @Test func theDemoUsesOnlyThisComputer() {
         #expect(Demo(["INWATCH_DEMO": "me@example.com=http://127.0.0.1:1", "INWATCH_DEMO_FOLDER": "/tmp/x"]) != nil)

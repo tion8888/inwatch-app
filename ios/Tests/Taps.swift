@@ -780,35 +780,38 @@ import XCTest
         XCTAssert(row(0).isSelected && app.navigationBars["1 selected"].exists)
         XCTAssertFalse(row(1).isSelected)
         // Folders belong to one account.
-        XCTAssert(label(rows(app).element(boundBy: 0)).contains("me@example.net") && label(rows(app).element(boundBy: 2)).contains("me@example.com"))
-        row(2).tap()
+        // Which messages are first depends on what the tests before this one moved.
+        func account(_ i: Int) -> String? { ["@example.com", "@example.net", "@example.org"].first { label(rows(app).element(boundBy: i)).contains($0) } }
+        let accounts = (0..<6).map { account($0) }
+        guard let a = (1..<6).first(where: { i in accounts[i] != nil && accounts[i] != accounts[0] && accounts[(i + 1)...].contains(accounts[i]) }),
+              let b = (a + 1..<6).first(where: { accounts[$0] == accounts[a] }) else { return XCTFail("No two messages of another account near the top: \(accounts)") }
+        row(a).tap()
         app.buttons["Move to Folder"].tap()
         wait(text(app, having: "Choose messages of one account"))
         picture(app, "37 two accounts")
         XCTAssert(app.navigationBars["2 selected"].exists)
         row(0).tap()
-        let moved = label(rows(app).element(boundBy: 2)), other = rows(app).element(boundBy: (3..<7).first { label(rows(app).element(boundBy: $0)).contains("me@example.com") } ?? 4)
-        XCTAssert(label(other).contains("me@example.com"))
-        other.tap()
+        let moved = label(rows(app).element(boundBy: a))
+        row(b).tap()
         app.buttons["Move to Folder"].tap()
         wait(app.navigationBars["Move to folder"])
         picture(app, "38 folders")
         app.collectionViews.buttons.firstMatch.tap()
         // At once, because the button goes away after 8 seconds, and looking around takes long on a busy Mac.
         wait(app.buttons["Undo"]).tap()
-        expectation(for: NSPredicate { [self] _, _ in MainActor.assumeIsolated { label(rows(app).element(boundBy: 2)) == moved } }, evaluatedWith: nil)
+        expectation(for: NSPredicate { [self] _, _ in MainActor.assumeIsolated { label(rows(app).element(boundBy: a)) == moved } }, evaluatedWith: nil)
         waitForExpectations(timeout: 10)
         // Once more, to see that it leaves the list.
         app.buttons["List Options"].tap()
         wait(app.buttons["Select Messages"]).tap()
         wait(app.navigationBars["Select"])
-        row(2).tap()
+        row(a).tap()
         app.buttons["Move to Folder"].tap()
         wait(app.navigationBars["Move to folder"])
         app.collectionViews.buttons.firstMatch.tap()
         wait(app.buttons["Undo"])
         picture(app, "39 moved")
-        XCTAssertNotEqual(label(rows(app).element(boundBy: 2)), moved)
+        XCTAssertNotEqual(label(rows(app).element(boundBy: a)), moved)
         // Swipes work at once.
         app.buttons["List Options"].tap()
         wait(app.buttons["Select Messages"]).tap()
@@ -1004,7 +1007,9 @@ import XCTest
         app.buttons["Speed, 1×"].tap()
         wait(app.buttons["0.5×"]).tap()
         wait(app.buttons["Speed, 0.5×"])
-        app.buttons["Pause"].tap()
+        // A short message can be over by now, and then this starts it again.
+        if app.buttons["Play"].exists { app.buttons["Play"].tap() }
+        wait(app.buttons["Pause"]).tap()
         wait(app.buttons["Play"]).tap()
         app.buttons["Stop Reading"].firstMatch.tap()
         XCTAssert(place.waitForNonExistence(timeout: 5))

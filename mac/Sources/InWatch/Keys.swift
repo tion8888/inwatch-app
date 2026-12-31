@@ -61,19 +61,30 @@ struct Demo: Keys {
     let empty: Bool
     let folder: URL
 
+    /// The demo that was asked for, or nil when none was. One that cannot start is an error: the app must never open the
+    /// person's own mail in its place, where a script or a recording expects made-up mail.
+    static func asked(_ env: [String: String] = ProcessInfo.processInfo.environment) throws -> Demo? {
+        guard env.keys.contains(where: { $0.hasPrefix("INWATCH_DEMO") }) else { return nil }
+        guard let d = Demo(env) else {
+            throw VaultError("Demo mode was asked for, but this copy of InWatch was built without it, or its settings are wrong. Your own mail was not opened.")
+        }
+        return d
+    }
     init?(_ env: [String: String] = ProcessInfo.processInfo.environment) {
         #if NO_DEMO || (os(iOS) && !DEBUG)
         return nil
         #else
-        guard let s = env["INWATCH_DEMO"], let f = env["INWATCH_DEMO_FOLDER"] else { return nil }
+        guard let s = env["INWATCH_DEMO"], let f = env["INWATCH_DEMO_FOLDER"], !f.isEmpty else { return nil }
         #if os(macOS)
         folder = URL(filePath: f)
         #else
         // An app on a phone can write only in places of its own, so there it is a name.
         folder = .applicationSupportDirectory.appending(path: "Demo/\(f)")
         #endif
+        // demo.sh and check.sh look for this name in the finished app, to see whether it has a demo.
         empty = env["INWATCH_DEMO_EMPTY"] != nil
-        let all = s.split(separator: " ").map { $0.split(separator: "=", maxSplits: 1).map(String.init) }.filter { $0.count == 2 }
+        let all = s.split(separator: " ").map { $0.split(separator: "=", maxSplits: 1).map(String.init) }
+        guard !all.isEmpty, all.allSatisfy({ $0.count == 2 }) else { return nil }
         // Only servers on this computer.
         guard all.allSatisfy({ ["127.0.0.1", "localhost"].contains(URLComponents(string: $0[1])?.host) }) else { return nil }
         let mark = "microsoft:"

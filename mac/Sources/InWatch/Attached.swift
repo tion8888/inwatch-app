@@ -12,20 +12,15 @@ extension Attachment {
         if !a.ready { try await core.download(account: account, attachment: a.id) }
         return try await away {
             guard let d = try core.attachmentData(attachment: a.id) else { throw VaultError("The attachment could not be read.") }
+            #if os(macOS)
+            return try Copies.write(d, called: Self.safe(a.name), in: "\(a.id)")
+            #else
             let folder = FileManager.default.temporaryDirectory.appending(path: "Attachments/\(a.id)")
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            #if os(macOS)
-            var u = folder.appending(path: Self.safe(a.name))
-            try d.write(to: u)
-            var v = URLResourceValues()
-            v.quarantineProperties = [kLSQuarantineTypeKey as String: kLSQuarantineTypeEmailAttachment as String, kLSQuarantineAgentNameKey as String: "InWatch"]
-            try? u.setResourceValues(v)
-            Copies.made(u)
-            #else
             let u = folder.appending(path: Self.safe(a.name))
             try d.write(to: u, options: .completeFileProtection)
-            #endif
             return u
+            #endif
         }
     }
     /// The sender chose the name, so it must not lead out of the folder.
@@ -37,17 +32,95 @@ extension Attachment {
 }
 
 #if os(macOS)
-/// The copies of attachments that other apps can open.
+/// The copies of attachments that other apps can open. Each running InWatch keeps its own in a folder of its own, because
+/// a demo or another version may run beside it. Only copies that InWatch made and nobody changed are ever removed. macOS
+/// clears the rest from its temporary folder after some days.
 enum Copies {
-    private nonisolated static let made = Mutex<[URL: Date]>([:])
-    private nonisolated static func changed(_ u: URL) -> Date? {
-        (try? FileManager.default.attributesOfItem(atPath: u.path(percentEncoded: false)))?[.modificationDate] as? Date
+    /// The folder of a running InWatch. The lock beside it ends with the app, also when that crashes.
+    nonisolated struct Session {
+        let folder: URL
+        let lock: Int32
+        var lockFile: URL { folder.appendingPathExtension("lock") }
     }
-    nonisolated static func made(_ u: URL) { let d = changed(u); made.withLock { $0[u] = d } }
-    /// Removes them when InWatch quits. One that was changed in another app stays until the next start, because that app
-    /// may still have it open.
+    nonisolated static let root = FileManager.default.temporaryDirectory.appending(path: "app.inwatch.mac.copies", directoryHint: .isDirectory)
+    private nonisolated static let mine = Mutex<Session?>(nil)
+    private nonisolated static let mark = "app.inwatch.made"
+
+    nonisolated static func begin(in root: URL) throws -> Session {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let folder = root.appending(path: UUID().uuidString)
+        // The lock comes first, so that another InWatch never finds the folder without it.
+        let lock = Darwin.open(path(folder.appendingPathExtension("lock")), O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC | O_EXLOCK | O_NONBLOCK, 0o600)
+        guard lock >= 0 else { throw VaultError("InWatch could not make a folder for copies of attachments.") }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        return Session(folder: folder, lock: lock)
+    }
+    nonisolated static func write(_ d: Data, called name: String, in place: String) throws -> URL {
+        let session = try mine.withLock { s in
+            if let s { return s }
+            let new = try begin(in: root)
+            s = new
+            return new
+        }
+        return try write(d, called: name, in: place, of: session)
+    }
+    nonisolated static func write(_ d: Data, called name: String, in place: String, of s: Session) throws -> URL {
+        var u = s.folder.appending(path: "\(place)/\(name)")
+        if FileManager.default.fileExists(atPath: path(u)) {
+            if untouched(u) { return u }
+            // It was changed in another app, so the original gets a place of its own.
+            u = s.folder.appending(path: "\(UUID().uuidString)/\(name)")
+        }
+        try FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try d.write(to: u)
+        var v = URLResourceValues()
+        v.quarantineProperties = [kLSQuarantineTypeKey as String: kLSQuarantineTypeEmailAttachment as String, kLSQuarantineAgentNameKey as String: "InWatch"]
+        try? u.setResourceValues(v)
+        // When it was written, kept with the file, so that the next start can tell too.
+        if let t = written(u) { _ = t.withCString { setxattr(path(u), mark, $0, strlen($0), 0, XATTR_NOFOLLOW) } }
+        return u
+    }
+    /// Removes the copies when InWatch quits. One that was changed in another app stays, because that app may still have it open.
     static func remove() {
-        for (u, d) in made.withLock({ $0 }) where changed(u) == d { try? FileManager.default.removeItem(at: u) }
+        guard let s = mine.withLock({ s in defer { s = nil }; return s }) else { return }
+        end(s)
+    }
+    nonisolated static func end(_ s: Session) {
+        clear(s.folder)
+        unlink(path(s.lockFile))
+        close(s.lock)
+    }
+    /// Removes what an InWatch that crashed left behind, but nothing of one that is running.
+    nonisolated static func removeLeftovers(in root: URL = root) {
+        for f in (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [] where f.pathExtension == "lock" {
+            let lock = Darwin.open(path(f), O_RDWR | O_CLOEXEC | O_NOFOLLOW)
+            guard lock >= 0 else { continue }
+            if flock(lock, LOCK_EX | LOCK_NB) == 0 { end(Session(folder: f.deletingPathExtension(), lock: lock)) } else { close(lock) }
+        }
+    }
+    private nonisolated static func clear(_ folder: URL) {
+        let places = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        for p in places {
+            for u in (try? FileManager.default.contentsOfDirectory(at: p, includingPropertiesForKeys: nil)) ?? [] where untouched(u) { unlink(path(u)) }
+            // Works only on an empty folder.
+            rmdir(path(p))
+        }
+        rmdir(path(folder))
+    }
+    private nonisolated static func path(_ u: URL) -> String {
+        let p = u.path(percentEncoded: false)
+        return p.count > 1 && p.hasSuffix("/") ? String(p.dropLast()) : p
+    }
+    private nonisolated static func written(_ u: URL) -> String? {
+        var s = stat()
+        guard lstat(path(u), &s) == 0, s.st_mode & S_IFMT == S_IFREG else { return nil }
+        return "\(s.st_mtimespec.tv_sec).\(s.st_mtimespec.tv_nsec) \(s.st_size)"
+    }
+    /// A copy without the mark was replaced by another app, or is not one of InWatch's.
+    private nonisolated static func untouched(_ u: URL) -> Bool {
+        var b = [UInt8](repeating: 0, count: 64)
+        let n = getxattr(path(u), mark, &b, b.count, 0, XATTR_NOFOLLOW)
+        return n > 0 && String(decoding: b.prefix(n), as: UTF8.self) == written(u)
     }
 }
 #endif

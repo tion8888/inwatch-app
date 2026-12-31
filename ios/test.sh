@@ -9,6 +9,14 @@ phone="${1:-iPhone 18 Pro}"
 # Of nine ports. Tests that run at the same time each need their own.
 first="${INWATCH_PORTS:-48301}" out="${INWATCH_RESULTS:-build}"
 [ $# = 0 ] || shift
+# Old results are removed from this folder, so it has to be one that only holds results.
+if [ -n "$INWATCH_RESULTS" ]; then
+    case "$out" in /*) ;; *) out="./$out" ;; esac
+    if [ -d "$out" ] && [ ! -e "$out/.inwatch-results" ] && [ -n "$(ls -A "$out")" ]; then
+        echo "$out holds other files. Set INWATCH_RESULTS to a new or an empty folder." >&2; exit 1
+    fi
+    mkdir -p "$out" && touch "$out/.inwatch-results"
+fi
 ./build.sh core
 (cd .. && cargo build -q --release -p fake-gmail -p fake-calendar)
 # Servers of another test would answer in place of these.
@@ -36,10 +44,10 @@ export TEST_RUNNER_INWATCH_DEMO_NEWS="news@example.com=$here:$(($first + 7))"
 export TEST_RUNNER_INWATCH_DEMO_LARGE="large@example.com=$here:$(($first + 8))"
 # A folder for the natural voices. Without it, their test is skipped.
 [ -z "$INWATCH_VOICES" ] || export TEST_RUNNER_INWATCH_VOICES="$INWATCH_VOICES"
-rm -rf $out/Taps.xcresult $out/pictures
+rm -rf "$out/Taps.xcresult" "$out/pictures"
 worked=0
 # After a failure, Xcode would otherwise collect logs of the whole Mac for up to ten minutes.
-xcodebuild -quiet -project InWatch.xcodeproj -scheme InWatch -destination "platform=iOS Simulator,name=$phone" -derivedDataPath $out \
-    -resultBundlePath $out/Taps.xcresult -parallel-testing-enabled NO -collect-test-diagnostics never ARCHS=arm64 "$@" test || worked=$?
-xcrun xcresulttool export attachments --path $out/Taps.xcresult --output-path $out/pictures >/dev/null || true
+xcodebuild -quiet -project InWatch.xcodeproj -scheme InWatch -destination "platform=iOS Simulator,name=$phone" -derivedDataPath "$out" \
+    -resultBundlePath "$out/Taps.xcresult" -parallel-testing-enabled NO -collect-test-diagnostics never ARCHS=arm64 "$@" test || worked=$?
+xcrun xcresulttool export attachments --path "$out/Taps.xcresult" --output-path "$out/pictures" >/dev/null || true
 exit $worked

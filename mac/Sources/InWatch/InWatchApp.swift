@@ -8,7 +8,7 @@ import SwiftUI
 
     init() {
         start = Result {
-            if let d = Demo() {
+            if let d = try Demo.asked() {
                 DemoControl.watchForCrashes()
                 let m = try Mail(folder: d.folder, keys: d, testServers: d.servers.merging(d.calendars) { a, _ in a })
                 for a in d.servers.keys.sorted() where !d.empty && !m.accounts.contains(where: { $0.address == a }) { _ = try m.use(SignedIn(address: a, secret: "refresh-3"), of: d.microsoft.contains(a) ? .microsoft : .google) }
@@ -72,8 +72,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
             Task { @MainActor in for w in NSApp.windows { w.attachedSheet?.preventsApplicationTerminationWhenModal = false } }
         }
         Self.mail?.showTheme()
-        // Copies of attachments opened last time.
-        try? FileManager.default.removeItem(at: FileManager.default.temporaryDirectory.appending(path: "Attachments"))
+        Copies.removeLeftovers()
     }
     func applicationWillTerminate(_: Notification) { Copies.remove() }
     func applicationShouldTerminateAfterLastWindowClosed(_: NSApplication) -> Bool { false }

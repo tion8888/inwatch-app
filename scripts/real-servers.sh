@@ -1,34 +1,55 @@
 #!/bin/bash
 # Starts real mail and calendar servers on this computer for tests/real_servers.rs. Linux and root only,
-# because the servers insist on users of their own. Everything they keep is in a new folder under /tmp.
+# because the servers insist on users of their own. Everything they keep is in a new folder under /tmp,
+# and only what this script started there is ever stopped or removed. Best in a container or a machine for nothing else.
 #
 #   apt-get install dovecot-imapd cyrus-imapd cyrus-caldav sasl2-bin libsasl2-modules-db
 #   (The packages for Dovecot and Cyrus exclude each other. Install Cyrus last, then take the files in
 #   usr/lib/dovecot from the dovecot-imapd package, with apt-get download and dpkg -x.)
 #   python3 -m venv <folder> && <folder>/bin/pip install radicale aiosmtpd
 #   scripts/real-servers.sh <folder> start   (prints what to set for the test)
-#   scripts/real-servers.sh <folder> stop
+#   scripts/real-servers.sh <folder> stop    (with that still set)
 #
 # Cyrus is what Fastmail runs. Dovecot is the most common server elsewhere, and Radicale a small one for calendars.
 set -eu
-py=$(realpath "$1"); here=/tmp/inwatch-real; user=me@example.com; password=app-password
+[ $# = 2 ] && { [ "$2" = start ] || [ "$2" = stop ]; } || { echo "Usage: $0 <folder> start|stop" >&2; exit 2; }
+[ "$(uname)" = Linux ] && [ "$(id -u)" = 0 ] || { echo "This needs Linux and root." >&2; exit 1; }
+py=$(realpath "$1"); user=me@example.com; password=app-password
 ports="10143 10144 10080 10232 10025"
-stop() {
-    for p in "$here"/*.pid; do [ -s "$p" ] && kill "$(cat "$p")" 2>/dev/null || true; done
-    # A server that still holds its port would keep the next one from starting.
-    for port in $ports; do wait_for "$port" closed; done
-    rm -rf "$here"
-}
+is_open() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
 wait_for() { # port, open or closed
     for _ in $(seq 150); do
-        if (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; then now=open; else now=closed; fi
+        if is_open "$1"; then now=open; else now=closed; fi
         [ $now = "$2" ] && return
         sleep 0.2
     done
     echo "Port $1 is not $2 after 30 seconds" >&2; exit 1
 }
-[ "$2" = stop ] && { stop; exit; }
-[ -e "$here" ] && stop
+# Whether a process is one of these servers. Each was started with a path in the folder, and a number in an old file may
+# belong to another program by now.
+ours() { [ -r "/proc/$1/cmdline" ] && tr '\0' '\n' < "/proc/$1/cmdline" | grep -qF "$here/"; }
+stop() {
+    for p in "$here"/*.pid; do
+        pid=$(head -1 "$p" 2>/dev/null | tr -dc 0-9) || true
+        if [ -n "$pid" ] && ours "$pid"; then kill "$pid" 2>/dev/null || true; fi
+    done
+    # A server that still holds its port would keep the next one from starting.
+    for port in $ports; do wait_for "$port" closed; done
+    rm -rf "$here"
+}
+if [ "$2" = stop ]; then
+    here=${INWATCH_REAL_SERVERS:?is not set. Set it to what start printed.}
+    # A folder that this script made: its name, not a link, owned by root, and with the mark inside.
+    [[ "$here" =~ ^/tmp/inwatch-real\.[A-Za-z0-9]{10}$ ]] && [ ! -L "$here" ] && [ -d "$here" ] && [ "$(stat -c %u "$here")" = 0 ] && [ -f "$here/made-by-real-servers" ] ||
+        { echo "$here was not made by this script, so nothing was stopped or removed." >&2; exit 1; }
+    stop; exit
+fi
+for port in $ports; do
+    ! is_open "$port" || { echo "Port $port is in use. If these servers are running already, stop them first." >&2; exit 1; }
+done
+here=$(mktemp -d /tmp/inwatch-real.XXXXXXXXXX); touch "$here/made-by-real-servers"
+# Servers that started stay running for a look at their logs, so say how to end them.
+trap '[ $? = 0 ] || echo "It did not start. To clean up: INWATCH_REAL_SERVERS=$here $0 $py stop" >&2' EXIT
 mkdir -p "$here"/{dovecot,mail,cyrus,radicale,sink}; chmod 755 "$here"
 
 # Dovecot

@@ -373,7 +373,7 @@ async fn sync_7_counts_always_add_up(k: Kind) {
     let st = d.store();
     let (a, _s1) = sync(&one, &st, "a");
     let (b, _s2) = sync(&two, &st, "b");
-    let (mut checks, mut partial) = (0, 0);
+    let (mut checks, mut partial, t) = (0, 0, Instant::now());
     loop {
         let x = [st.status(a).unwrap(), st.status(b).unwrap()];
         st.with_reader(|db| {
@@ -394,6 +394,7 @@ async fn sync_7_counts_always_add_up(k: Kind) {
         if x.iter().all(settled) {
             break;
         }
+        assert!(t.elapsed() < Duration::from_secs(60) * SLOW, "still syncing: {x:?}");
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     let want = |s: &Server| remote(s).values().filter(|l| l.contains("INBOX") && l.contains("UNREAD")).count() as i64;

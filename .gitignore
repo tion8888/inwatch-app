@@ -5,6 +5,9 @@ target/
 # OAuth client details and tokens never go in the repo
 secrets/
 client_secret*.json
+google.json
+google-ios.txt
+microsoft.txt
 
 # Made by mac/build.sh
 mac/.build/

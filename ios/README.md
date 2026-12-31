@@ -4,11 +4,32 @@ The same core as the Mac app (`crates/`), and the same Swift code for everything
 `Planner` and others are read from `mac/Sources/InWatch`, listed in the project under "Shared with the Mac". Where the two differ, those
 files say `#if os(macOS)`. A new file that both need has to be added to that group.
 
+## Build it
+
+You need a Mac with Xcode 26.6 or newer, [Rust](https://rustup.rs) and [uv](https://docs.astral.sh/uv/), which gets the tools for the natural voice. Rust also needs to build for the phone and the simulator:
+
+```bash
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+```
+
 - `./build.sh core`, then open `InWatch.xcodeproj`. Or `./build.sh` for the simulator and `./build.sh device` for a phone.
-- `./test.sh` taps through the app in the simulator with invented mail, and closes and reopens it with accounts.
+- For a phone, set `INWATCH_TEAM` to the ID of your team at Apple: `INWATCH_TEAM=ABCDE12345 ./build.sh device`. Without it, the app is
+  built but not signed, and no phone opens it. In Xcode, choose the team under Signing & Capabilities, but do not commit it.
+- A bundle ID belongs to one team, so with another team `app.inwatch.ios` has to become one of your own, in the target's settings. The
+  sign-ins below have to use the same one.
+- `./test.sh` taps through the app in the simulator with invented mail, and closes and reopens it with accounts. It uses the simulator
+  "iPhone 18 Pro". For another, give its name: `./test.sh "iPhone 17 Pro"`. `xcrun simctl list devices available` lists yours.
 - The calendar is laid out as in Outlook for iOS: docs/ui-spec.md, "On the iPhone".
-- Sign-in: Google wants a client ID of the type "iOS" for the bundle ID `app.inwatch.ios`, in `~/.config/inwatch/google-ios.txt`.
-  Microsoft wants the redirect `msauth.app.inwatch.ios://auth` added to the registration that the Mac app uses, in `microsoft.txt` beside it.
+
+## Sign-in
+
+Make the registrations as for the [Mac](../mac/README.md#use-it-with-gmail). The phone differs in this, where `app.inwatch.ios` stands for the bundle ID you use:
+
+- **Google:** a client of the type "iOS" for the bundle ID `app.inwatch.ios`, in the same project. Its ID goes into `~/.config/inwatch/google-ios.txt`.
+- **Microsoft:** the redirect `msauth.app.inwatch.ios://auth`, added to the registration that the Mac app uses. The client ID goes into
+  `microsoft.txt` beside it.
+
+Never commit them.
 
 ## What a phone changes
 

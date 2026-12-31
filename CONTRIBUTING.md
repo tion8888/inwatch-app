@@ -14,6 +14,16 @@ The core and its tests run on macOS, Linux and Windows. They use fake servers an
 cargo test --release
 ```
 
+It needs [Rust](https://rustup.rs), which picks the right version by itself, and a C compiler: Xcode's command line tools on a Mac, `build-essential` and `perl` on Linux, the C++ build tools of Visual Studio and Perl on Windows. The tests keep many files open and raise the limit for that themselves. Run them through `cargo test`, which runs four at a time. More at once hold each other up, and then sending runs out of time. On a busy computer, use `cargo test --release -- --test-threads=2`.
+
+Before you ask for a merge, run what fits your change:
+
+```bash
+./scripts/before-merge.sh        # the core, and on a Mac also the app's own tests and an iPhone build
+```
+
+GitHub runs only the core's tests, and those only for changes to the core. So a change to an app counts as tested only when this passed on a Mac.
+
 The apps need a Mac. See the guides for [Mac](mac/README.md) and [iPhone](ios/README.md).
 
 | You changed | Run |

@@ -47,6 +47,9 @@ rusqlite = { version = "0.44", features = ["bundled-sqlcipher-vendored-openssl"]
 fake-gmail = { path = "../fake-gmail" }
 fake-calendar = { path = "../fake-calendar" }
 tokio = { workspace = true, features = ["test-util"] }
+# Raises the limit on open files, which is low on a Mac.
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { version = "1.1", features = ["process"] }
 
 [lints]
 workspace = true

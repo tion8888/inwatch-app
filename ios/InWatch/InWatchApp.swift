@@ -17,7 +17,7 @@ enum Delegate { static var mail: Mail? }
         UserDefaults.standard.set(env["INWATCH_DEMO_NOTES"] == nil ? nil : env.filter { names.contains($0.key) }, forKey: "demo")
         #endif
         start = Result {
-            if let d = Demo() {
+            if let d = try Demo.asked() {
                 let m = try Mail(folder: d.folder, keys: d, testServers: d.servers.merging(d.calendars) { a, _ in a })
                 for a in d.servers.keys.sorted() where !d.empty && !m.accounts.contains(where: { $0.address == a }) { _ = try m.use(SignedIn(address: a, secret: "refresh-3"), of: d.microsoft.contains(a) ? .microsoft : .google) }
                 for a in d.others.keys.sorted() where !d.empty { if let s = d.found(a) { _ = try m.use(s, password: "app-password", called: "iCloud") } }
