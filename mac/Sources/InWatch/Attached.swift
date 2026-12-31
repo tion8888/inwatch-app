@@ -67,8 +67,9 @@ enum Copies {
     nonisolated static func write(_ d: Data, called name: String, in place: String, of s: Session) throws -> URL {
         var u = s.folder.appending(path: "\(place)/\(name)")
         if FileManager.default.fileExists(atPath: path(u)) {
-            if untouched(u) { return u }
-            // It was changed in another app, so the original gets a place of its own.
+            // The number of a removed attachment can go to another one, even with the same name, so what is in it counts.
+            if untouched(u), (try? Data(contentsOf: u)) == d { return u }
+            // It was changed in another app, or belongs to another message and may be open. This one gets a place of its own.
             u = s.folder.appending(path: "\(UUID().uuidString)/\(name)")
         }
         try FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])

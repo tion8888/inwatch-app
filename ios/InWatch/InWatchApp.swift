@@ -66,7 +66,7 @@ enum Delegate { static var mail: Mail? }
 /// wakes it now and then for less than half a minute.
 final class Away {
     static let shared = Away()
-    nonisolated static let look = "app.inwatch.ios.look"
+    nonisolated static let look = Bundle.main.bundleIdentifier! + ".look"
     private var leaving: Task<Void, Never>?
     private var paused = false
 

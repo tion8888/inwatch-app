@@ -151,6 +151,8 @@ fn there(what: &str) -> bool {
     is
 }
 
+/// Both mail servers send into the same folder, and the tests count what arrives there.
+static SENDING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 async fn mail(name: &str, port: u16) {
     assert!(there(name));
     const FOLDERS: &[(&str, &str)] =
@@ -167,7 +169,7 @@ async fn mail(name: &str, port: u16) {
     let checked = discover::check(settings(port), PASSWORD, DEADLINE).await;
     checked.receiving.unwrap();
     checked.sending.unwrap();
-    let d = Dir::new(&format!("real-{name}"));
+    let d = Dir::new(&format!("real-mail-{name}"));
     let st = d.store();
     let a = st.add_account("imap", ME).unwrap();
     let i = Imap::with(settings(port), PASSWORD.into(), DEADLINE);
@@ -221,6 +223,7 @@ async fn mail(name: &str, port: u16) {
     assert_eq!(ids[..10], (200..211).filter(|n| n % 10 != 9).map(one).collect::<Vec<_>>());
 
     // Sending
+    let _alone = SENDING.lock().await;
     let taken = || std::fs::read_dir(sink().unwrap()).unwrap().count();
     let before = taken();
     let _o = Outbox::start(st.clone(), a, sender, outbox::Config { settle: Duration::from_millis(500), ..outbox::Config::default() });
@@ -280,7 +283,7 @@ async fn mail_at_cyrus() {
 async fn calendars(name: &str, url: &str) {
     assert!(there(name));
     let p = || CaldavCalendar::at(url, ME, PASSWORD, ME, DEADLINE);
-    let d = Dir::new(&format!("real-{name}"));
+    let d = Dir::new(&format!("real-calendars-{name}"));
     let st = d.store();
     let a = st.add_account("imap", ME).unwrap();
     let e = CalendarEngine::start(st.clone(), a, OwnOnly::new(p()).await.unwrap(), calendar::quick());

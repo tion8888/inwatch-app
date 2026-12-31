@@ -3,6 +3,6 @@
 <plist version="1.0">
 <dict>
 	<key>UIBackgroundModes</key><array><string>fetch</string><string>processing</string><string>audio</string></array>
-	<key>BGTaskSchedulerPermittedIdentifiers</key><array><string>app.inwatch.ios.look</string><string>app.inwatch.ios.night</string><string>app.inwatch.ios.download.*</string></array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key><array><string>$(PRODUCT_BUNDLE_IDENTIFIER).look</string><string>$(PRODUCT_BUNDLE_IDENTIFIER).night</string><string>$(PRODUCT_BUNDLE_IDENTIFIER).download.*</string></array>
 </dict>
 </plist>

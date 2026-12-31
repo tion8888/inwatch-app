@@ -10,9 +10,10 @@ app=${1:-mac/build/InWatch.app}
 # A pass of an older build says nothing about the code that is here now.
 newer=$([ $# != 0 ] || find mac/Sources mac/Support mac/Package.swift apple/ReadAloud/Sources crates Cargo.lock -type f -newer "$app/Contents/MacOS/InWatch" -not -path '*/tests/*' | head -1)
 [ -z "$newer" ] || { echo "$app is older than $newer. Run mac/build.sh first." >&2; exit 1; }
-# This name is only in an app that has a demo. An older app without one would open the person's own mail.
-has_demo() { grep -qa INWATCH_DEMO_EMPTY "$1/Contents/MacOS/InWatch"; }
-has_demo "$app" || { echo "$app was built without the demo. Run mac/build.sh first, without INWATCH_NO_DEMO." >&2; exit 1; }
+# The first name is only in an app that has a demo. An older app without one would open the person's own mail. One without the
+# second name is older too, and would remove copies of attachments that belong to other programs.
+harmless() { grep -qa INWATCH_DEMO_EMPTY "$1/Contents/MacOS/InWatch" && grep -qa app.inwatch.mac.copies "$1/Contents/MacOS/InWatch"; }
+harmless "$app" || { echo "$app is too old or was built without the demo. Run mac/build.sh first, without INWATCH_NO_DEMO." >&2; exit 1; }
 for p in 48301 48302 48303 48304 48305 48306 48307; do
     if nc -z 127.0.0.1 $p 2>/dev/null; then echo "Port $p is in use. Is another check running?" >&2; exit 1; fi
 done
@@ -32,8 +33,8 @@ copy() {
 }
 copy "$app" new
 if [ -d "$HOME/Applications/InWatch.app" ]; then
-    if has_demo "$HOME/Applications/InWatch.app"; then copy "$HOME/Applications/InWatch.app" installed
-    else echo "The installed InWatch has no demo, so mail made by it is not checked."; fi
+    if harmless "$HOME/Applications/InWatch.app"; then copy "$HOME/Applications/InWatch.app" installed
+    else echo "The installed InWatch is too old or has no demo, so it is not opened, and mail made by it is not checked."; fi
 fi
 
 bin=target/release here=http://127.0.0.1

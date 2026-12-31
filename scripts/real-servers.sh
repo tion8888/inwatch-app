@@ -25,14 +25,18 @@ wait_for() { # port, open or closed
     done
     echo "Port $1 is not $2 after 30 seconds" >&2; exit 1
 }
-# Whether a process is one of these servers. Each was started with a path in the folder, and a number in an old file may
-# belong to another program by now.
-ours() { [ -r "/proc/$1/cmdline" ] && tr '\0' '\n' < "/proc/$1/cmdline" | grep -qF "$here/"; }
+# When a process began, in ticks since the computer started. Its name can contain spaces, so count from behind it.
+began() { sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | cut -d' ' -f20; }
+# Keeps which process a server is, and when it began. Its number alone may belong to another program later.
+keep() { # name
+    for _ in $(seq 50); do [ -s "$here/$1.pid" ] && break; sleep 0.1; done
+    pid=$(head -1 "$here/$1.pid" | tr -dc 0-9)
+    echo "$pid $(began "$pid")" >> "$here/made-by-real-servers"
+}
 stop() {
-    for p in "$here"/*.pid; do
-        pid=$(head -1 "$p" 2>/dev/null | tr -dc 0-9) || true
-        if [ -n "$pid" ] && ours "$pid"; then kill "$pid" 2>/dev/null || true; fi
-    done
+    while read -r pid start; do
+        if [ -n "$start" ] && [ "$(began "$pid")" = "$start" ]; then kill "$pid" 2>/dev/null || true; fi
+    done < "$here/made-by-real-servers"
     # A server that still holds its port would keep the next one from starting.
     for port in $ports; do wait_for "$port" closed; done
     rm -rf "$here"
@@ -105,6 +109,7 @@ namespace inbox {
 E
 dovecot -c "$here/dovecot.conf" > /dev/null 2>&1 < /dev/null
 ln -s "$here/dovecot/master.pid" "$here/dovecot.pid"
+keep dovecot
 
 # Cyrus. It wants zones as calendar files, which no package brings. The tests need only these.
 zone() { # name, summer offset, winter offset, start and rule of winter, start and rule of summer
@@ -162,12 +167,13 @@ echo "$password" | saslpasswd2 -p -c -f "$here/cyrus/sasldb2" -u example.com me
 mkdir -p "$here"/cyrus/{db,socket,proc,log,msg,ptclient,spool,sieve,user,quota}
 chown -R cyrus:mail "$here/cyrus"
 /usr/lib/cyrus/bin/master -C "$here/imapd.conf" -M "$here/cyrus.conf" -p "$here/cyrus.pid" -d > /dev/null 2>&1 < /dev/null
+keep cyrus
 
 # Radicale
 echo "$user:$password" > "$here/users"
 "$py/bin/radicale" --server-hosts 127.0.0.1:10232 --auth-type htpasswd --auth-htpasswd-filename "$here/users" \
     --auth-htpasswd-encryption plain --storage-filesystem-folder "$here/radicale" > "$here/radicale.log" 2>&1 &
-echo $! > "$here/radicale.pid"
+echo $! > "$here/radicale.pid"; keep radicale
 
 # Takes messages and keeps each as a file.
 cat > "$here/sink.py" <<E
@@ -187,7 +193,7 @@ c.start()
 asyncio.new_event_loop().run_forever()
 E
 "$py/bin/python3" -I "$here/sink.py" > "$here/sink.log" 2>&1 &
-echo $! > "$here/sink.pid"
+echo $! > "$here/sink.pid"; keep sink
 for port in $ports; do wait_for "$port" open; done
 echo "export INWATCH_REAL_SERVERS=$here"
 curl -s --noproxy '*' -u "$user:$password" -X MKCALENDAR "http://127.0.0.1:10232/$user/main/" -H "Content-Type: application/xml" --data \

@@ -91,6 +91,9 @@ private func outgoing(_ s: Sending, at: Moment? = nil, takingBack: Bool = false,
         let s = try Copies.begin(in: root), d = Data("a".utf8)
         let same = try Copies.write(d, called: "same.txt", in: "1", of: s), edited = try Copies.write(d, called: "edited.txt", in: "2", of: s)
         #expect(try Copies.write(d, called: "same.txt", in: "1", of: s) == same)
+        // Another message's attachment can have the same number, name and size.
+        let other = try Copies.write(Data("b".utf8), called: "same.txt", in: "1", of: s)
+        #expect(try other != same && Data(contentsOf: other) == Data("b".utf8) && Data(contentsOf: same) == d)
         try Data("mine".utf8).write(to: edited)
         // Opening it again must not undo what the person wrote.
         let again = try Copies.write(d, called: "edited.txt", in: "2", of: s)
@@ -99,7 +102,7 @@ private func outgoing(_ s: Sending, at: Moment? = nil, takingBack: Bool = false,
         let replaced = try Copies.write(d, called: "replaced.txt", in: "3", of: s)
         try d.write(to: replaced, options: .atomic)
         Copies.end(s)
-        #expect(!there(same) && !there(again) && there(edited) && there(replaced) && !there(s.lockFile))
+        #expect(!there(same) && !there(other) && !there(again) && there(edited) && there(replaced) && !there(s.lockFile))
     }
     @Test func startingRemovesOnlyWhatACrashLeft() throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "copies \(UUID())")

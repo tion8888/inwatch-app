@@ -6,8 +6,9 @@ import SwiftUI
 /// phone is charging. Both end when iOS says so, and the next one continues where the last one stopped.
 @Observable final class Downloads {
     static let shared = Downloads()
-    nonisolated static let asked = "app.inwatch.ios.download."
-    nonisolated static let night = "app.inwatch.ios.night"
+    // iOS takes only names that begin with the app's own, as in Info.plist.
+    nonisolated static let asked = Bundle.main.bundleIdentifier! + ".download."
+    nonisolated static let night = Bundle.main.bundleIdentifier! + ".night"
     /// What iOS lets run at the moment. InWatch stays connected as long.
     @ObservationIgnored private var task: BGTask?
     @ObservationIgnored private var work: Task<Void, Never>?
