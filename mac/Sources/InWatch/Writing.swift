@@ -295,6 +295,8 @@ import UniformTypeIdentifiers
     var untouched: Bool {
         draft.to.isEmpty && draft.cc.isEmpty && draft.bcc.isEmpty && draft.subject.isEmpty && attached.isEmpty && draft.inReplyTo == nil
             && (own ?? draft.text).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            // Until the page was read, only the draft itself tells of a picture. Its text does not.
+            && (own != nil || draft.html?.range(of: "<img", options: .caseInsensitive) == nil)
     }
     /// Called when its window closes: kept as a draft, unless there is nothing to keep.
     func close() async {

@@ -407,6 +407,23 @@ private func outgoing(_ s: Sending, at: Moment? = nil, takingBack: Bool = false,
         #expect(try kept(w).text.contains("My words") && kept(w).html?.contains("My words") == true)
         withExtendedLifetime(p) {}
 
+        // A draft with nothing but a picture is not empty, whether its page was there or not. One with nothing at all is.
+        for ms in [0, 1, 2, 5, 10, 20, 40, 80, 500] {
+            for picture in [true, false] {
+                let html = picture ? "<div><img src=\"cid:one@inwatch\"></div>" : Pages.empty
+                let id = try m.core.newDraft(account: a, draft: Draft(from: who, to: [], cc: [], bcc: [], subject: "", text: "", html: html, inReplyTo: nil, references: [], thread: nil))
+                if picture { _ = try m.core.addFile(draft: id, name: "picture.png", mime: "image/png", contentId: "one@inwatch", data: Data("a".utf8)) }
+                let w = try #require(m.writing(id)), p = PageView(script: Editor.script)
+                p.frame = CGRect(x: 0, y: 0, width: 600, height: 400)
+                w.show(on: p, inline: false)
+                if ms > 0 { try await Task.sleep(for: .milliseconds(ms)) }
+                await w.close()
+                #expect(try (m.core.outgoing(id: id) != nil) == picture, "picture \(picture), closed after \(ms) ms")
+                #expect(try m.core.draftFiles(draft: id).count == (picture ? 1 : 0))
+                withExtendedLifetime(p) {}
+            }
+        }
+
         // What is typed is still taken, also without any mark that `shades` looks for, and it survives the end of the page's process.
         let (typed, q) = try opened()
         while !q.ready { try await Task.sleep(for: .milliseconds(10)) }
